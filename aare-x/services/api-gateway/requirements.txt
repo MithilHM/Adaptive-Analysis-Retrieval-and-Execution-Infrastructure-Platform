@@ -1,0 +1,16 @@
+fastapi
+uvicorn[standard]
+sqlalchemy[asyncio]
+asyncpg
+redis
+python-jose[cryptography]
+kafka-python-ng
+opentelemetry-api
+opentelemetry-sdk
+opentelemetry-exporter-otlp
+prometheus-fastapi-instrumentator
+pydantic-settings
+orjson
+httpx
+structlog
+numpy

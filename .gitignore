@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+test_execution_temp.db
+.idea/
+.vscode/
+node_modules/
+

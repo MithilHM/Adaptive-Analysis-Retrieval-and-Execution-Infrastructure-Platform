@@ -1,0 +1,22 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY services/execution-runtime/requirements.txt requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY shared/ shared/
+COPY services/execution-runtime/ .
+
+RUN useradd -m appuser && chown -R appuser:appuser /app
+USER appuser
+
+# Healthcheck checking Celery status
+HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
+    CMD celery -A celery_app inspect ping || exit 1
+
+CMD ["celery", "-A", "celery_app", "worker", "--queues=retrieval,reranking,verification,generation", "--concurrency=4"]

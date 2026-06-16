@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aarex-production
+  labels:
+    environment: production
+    app: aare-x

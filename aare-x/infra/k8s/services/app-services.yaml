@@ -1,0 +1,133 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-api-gateway
+  namespace: aarex-production
+spec:
+  type: LoadBalancer
+  ports:
+  - port: 8000
+    targetPort: 8000
+    protocol: TCP
+  selector:
+    app: aarex-api-gateway
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-query-intelligence
+  namespace: aarex-production
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8001
+    targetPort: 8001
+    protocol: TCP
+  selector:
+    app: aarex-query-intelligence
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-adaptive-planner
+  namespace: aarex-production
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8002
+    targetPort: 8002
+    protocol: TCP
+  selector:
+    app: aarex-adaptive-planner
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-retrieval
+  namespace: aarex-production
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8003
+    targetPort: 8003
+    protocol: TCP
+  selector:
+    app: aarex-retrieval
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-ranking-fusion
+  namespace: aarex-production
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8004
+    targetPort: 8004
+    protocol: TCP
+  selector:
+    app: aarex-ranking-fusion
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-verification
+  namespace: aarex-production
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8005
+    targetPort: 8005
+    protocol: TCP
+  selector:
+    app: aarex-verification
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-context-optimizer
+  namespace: aarex-production
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8006
+    targetPort: 8006
+    protocol: TCP
+  selector:
+    app: aarex-context-optimizer
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-llm-gateway
+  namespace: aarex-production
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8007
+    targetPort: 8007
+    protocol: TCP
+  selector:
+    app: aarex-llm-gateway
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aarex-frontend
+  namespace: aarex-production
+spec:
+  type: ClusterIP
+  ports:
+  - port: 3001
+    targetPort: 3001
+    protocol: TCP
+  selector:
+    app: aarex-frontend

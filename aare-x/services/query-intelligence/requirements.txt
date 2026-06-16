@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+sentence-transformers
+spacy
+kafka-python-ng
+opentelemetry-api
+opentelemetry-sdk
+pydantic
+numpy
+scikit-learn
+structlog
+orjson

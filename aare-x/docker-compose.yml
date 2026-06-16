@@ -1,0 +1,294 @@
+version: '3.8'
+
+services:
+  # --- Infrastructure Services ---
+  postgres:
+    image: postgres:16
+    container_name: aarex-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: aarex
+      POSTGRES_USER: aarex
+      POSTGRES_PASSWORD: aarex_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aarex"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aarex-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: aarex-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aarex-network
+
+  opensearch:
+    image: opensearchproject/opensearch:2.11.0
+    container_name: aarex-opensearch
+    ports:
+      - "9200:9200"
+      - "9600:9600"
+    environment:
+      - discovery.type=single-node
+      - plugins.security.disabled=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aarex-network
+
+  neo4j:
+    image: neo4j:5-community
+    container_name: aarex-neo4j
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    environment:
+      - NEO4J_AUTH=neo4j/neo4j_password
+      - NEO4J_PLUGINS=["apoc"]
+    volumes:
+      - neo4j_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:7474 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - aarex-network
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: aarex-zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - aarex-network
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: aarex-kafka
+    ports:
+      - "9092:9092"
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 9092 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - aarex-network
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: aarex-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    networks:
+      - aarex-network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: aarex-grafana
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/monitoring/grafana_provisioning/datasources:/etc/grafana/provisioning/datasources
+      - ./infra/monitoring/grafana_provisioning/dashboards:/etc/grafana/provisioning/dashboards
+      - ./infra/monitoring/dashboards:/etc/grafana/provisioning/dashboards/files
+    networks:
+      - aarex-network
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: aarex-jaeger
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+    networks:
+      - aarex-network
+
+  # --- Application Services ---
+  api-gateway:
+    build:
+      context: .
+      dockerfile: services/api-gateway/Dockerfile
+    container_name: aarex-api-gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aarex:aarex_password@postgres:5432/aarex
+      - REDIS_URL=redis://redis:6379/0
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - JWT_SECRET_KEY=supersecretkeythatisverysecureandlong12345!
+      - JWT_ALGORITHM=HS256
+      - JWT_EXPIRE_MINUTES=60
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://jaeger:4317
+      - QUERY_INTELLIGENCE_URL=http://query-intelligence:8001
+      - ADAPTIVE_PLANNER_URL=http://adaptive-planner:8002
+    depends_on:
+      - postgres
+      - redis
+      - kafka
+    networks:
+      - aarex-network
+
+  query-intelligence:
+    build:
+      context: .
+      dockerfile: services/query-intelligence/Dockerfile
+    container_name: aarex-query-intelligence
+    ports:
+      - "8001:8001"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aarex:aarex_password@postgres:5432/aarex
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+    depends_on:
+      - postgres
+      - kafka
+    networks:
+      - aarex-network
+
+  adaptive-planner:
+    build:
+      context: .
+      dockerfile: services/adaptive-planner/Dockerfile
+    container_name: aarex-adaptive-planner
+    ports:
+      - "8002:8002"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aarex:aarex_password@postgres:5432/aarex
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - aarex-network
+
+  retrieval-service:
+    build:
+      context: .
+      dockerfile: services/retrieval/Dockerfile
+    container_name: aarex-retrieval-service
+    ports:
+      - "8003:8003"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://aarex:aarex_password@postgres:5432/aarex
+      - OPENSEARCH_URL=http://opensearch:9200
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_PASSWORD=neo4j_password
+    depends_on:
+      - postgres
+      - opensearch
+      - neo4j
+    networks:
+      - aarex-network
+
+  ranking-fusion:
+    build:
+      context: .
+      dockerfile: services/ranking-fusion/Dockerfile
+    container_name: aarex-ranking-fusion
+    ports:
+      - "8004:8004"
+    networks:
+      - aarex-network
+
+  verification-service:
+    build:
+      context: .
+      dockerfile: services/verification/Dockerfile
+    container_name: aarex-verification-service
+    ports:
+      - "8005:8005"
+    networks:
+      - aarex-network
+
+  context-optimizer:
+    build:
+      context: .
+      dockerfile: services/context-optimizer/Dockerfile
+    container_name: aarex-context-optimizer
+    ports:
+      - "8006:8006"
+    networks:
+      - aarex-network
+
+  llm-gateway:
+    build:
+      context: .
+      dockerfile: services/llm-gateway/Dockerfile
+    container_name: aarex-llm-gateway
+    ports:
+      - "8007:8007"
+    networks:
+      - aarex-network
+
+  execution-worker:
+    build:
+      context: .
+      dockerfile: services/execution-runtime/Dockerfile
+    deploy:
+      replicas: 3
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+    depends_on:
+      - redis
+      - kafka
+    networks:
+      - aarex-network
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: aarex-frontend
+    ports:
+      - "3001:3001"
+    networks:
+      - aarex-network
+
+networks:
+  aarex-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  opensearch_data:
+  neo4j_data:
+  grafana_data:

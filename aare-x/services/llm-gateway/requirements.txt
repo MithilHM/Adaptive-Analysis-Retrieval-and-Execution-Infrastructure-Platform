@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+pydantic
+anthropic
+kafka-python-ng
+opentelemetry-api
+opentelemetry-sdk
+prometheus-fastapi-instrumentator
+orjson
+structlog

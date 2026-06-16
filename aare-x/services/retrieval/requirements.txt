@@ -1,0 +1,16 @@
+fastapi
+uvicorn
+opensearch-py
+neo4j
+faiss-cpu
+sentence-transformers
+numpy
+orjson
+kafka-python-ng
+prometheus-fastapi-instrumentator
+pydantic
+sqlalchemy
+asyncpg
+structlog
+opentelemetry-api
+opentelemetry-sdk
