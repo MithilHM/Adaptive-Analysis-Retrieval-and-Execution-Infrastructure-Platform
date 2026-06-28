@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from shared.models.retrieval_models import RetrievalResult, RetrievedDocument, RetrievalType
-from services.retrieval.retrievers.vector_retriever import VectorRetriever
+from retrievers.vector_retriever import VectorRetriever
 
 class FreshnessScorer:
     @staticmethod

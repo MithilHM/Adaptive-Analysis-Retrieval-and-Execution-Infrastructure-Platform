@@ -2,10 +2,10 @@ import asyncio
 from typing import Dict, List, Any, Optional
 from shared.models.retrieval_models import RetrievalResult, RetrievalType
 from shared.utils.telemetry import get_tracer
-from services.retrieval.retrievers.bm25_retriever import BM25Retriever
-from services.retrieval.retrievers.vector_retriever import VectorRetriever
-from services.retrieval.retrievers.graph_retriever import GraphRetriever
-from services.retrieval.retrievers.temporal_retriever import TemporalRetriever
+from retrievers.bm25_retriever import BM25Retriever
+from retrievers.vector_retriever import VectorRetriever
+from retrievers.graph_retriever import GraphRetriever
+from retrievers.temporal_retriever import TemporalRetriever
 
 tracer = get_tracer("retrieval-orchestrator")
 

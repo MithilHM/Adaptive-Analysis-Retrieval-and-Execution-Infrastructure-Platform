@@ -35,7 +35,7 @@ const config: Config = {
       },
       fontFamily: {
         mono: ['var(--font-jetbrains-mono)', 'JetBrains Mono', 'monospace'],
-        sans: ['var(--font-inter)', 'Inter', 'sans-serif'],
+        sans: ['var(--font-roboto)', 'Roboto', 'Arial', 'sans-serif'],
       },
       animation: {
         'pulse-fast': 'pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite',

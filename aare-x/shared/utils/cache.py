@@ -9,6 +9,7 @@ import numpy as np
 
 from shared.models.query_models import QueryIntent
 from shared.models.retrieval_models import RetrievedDocument
+from shared.utils.embeddings import EMBED_DIM
 
 @dataclass
 class CacheMetrics:
@@ -27,7 +28,11 @@ class CacheMetrics:
 
 class CacheClient:
     def __init__(self, redis_url: Optional[str] = None):
-        url = redis_url or os.getenv("REDIS_URL", "redis://redis:6379/0")
+        # App-level cache / rate-limit counters prefer CACHE_REDIS_URL (e.g. Upstash);
+        # falls back to REDIS_URL (the local broker) so out-of-box runs stay all-local.
+        # The Celery broker deliberately uses REDIS_URL directly (not this client) to
+        # keep its high-frequency polling off the metered managed Redis.
+        url = redis_url or os.getenv("CACHE_REDIS_URL") or os.getenv("REDIS_URL", "redis://redis:6379/0")
         self.pool = redis.ConnectionPool.from_url(url, max_connections=20)
         self.client = redis.Redis(connection_pool=self.pool)
         self.metrics = CacheMetrics()
@@ -124,3 +129,55 @@ class CacheClient:
         if keys:
             return await self.client.delete(*keys)
         return 0
+
+    async def create_semantic_index(self):
+        try:
+            from redis.commands.search.field import VectorField, TextField
+            from redis.commands.search.indexDefinition import IndexDefinition, IndexType
+            schema = (
+                TextField("query_text"),
+                TextField("dag_result"),
+                VectorField("embedding", "FLAT", {"TYPE": "FLOAT32", "DIM": EMBED_DIM, "DISTANCE_METRIC": "COSINE"}),
+            )
+            await self.client.ft("idx:semantic_queries").create_index(
+                schema, definition=IndexDefinition(prefix=["aarex:semantic:"], index_type=IndexType.HASH)
+            )
+        except Exception:
+            # Index might already exist
+            pass
+
+    async def get_semantic_cache(self, embedding: np.ndarray, threshold: float = 0.95) -> Optional[dict]:
+        try:
+            from redis.commands.search.query import Query
+            query = (
+                Query("*=>[KNN 1 @embedding $vec AS score]")
+                .sort_by("score")
+                .return_fields("query_text", "dag_result", "score")
+                .dialect(2)
+            )
+            res = await self.client.ft("idx:semantic_queries").search(
+                query, query_params={"vec": embedding.astype(np.float32).tobytes()}
+            )
+            if res.docs:
+                score = float(res.docs[0].score)
+                # Redis COSINE distance is 1 - cosine_similarity. So threshold 0.95 means distance <= 0.05
+                if score <= (1.0 - threshold):
+                    self.metrics.total_hits += 1
+                    return orjson.loads(res.docs[0].dag_result)
+        except Exception as e:
+            pass
+        self.metrics.total_misses += 1
+        return None
+
+    async def set_semantic_cache(self, query_id: str, query_text: str, embedding: np.ndarray, dag_result: dict) -> None:
+        key = f"aarex:semantic:{query_id}"
+        mapping = {
+            "query_text": query_text,
+            "dag_result": orjson.dumps(dag_result),
+            "embedding": embedding.astype(np.float32).tobytes()
+        }
+        await self.client.hset(key, mapping=mapping)
+        # Random jitter to prevent cache stampedes (e.g. 1 hour TTL +- 5 mins)
+        import random
+        ttl = 3600 + random.randint(-300, 300)
+        await self.client.expire(key, ttl)

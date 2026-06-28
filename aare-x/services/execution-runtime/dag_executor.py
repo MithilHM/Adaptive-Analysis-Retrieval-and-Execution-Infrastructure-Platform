@@ -28,6 +28,16 @@ class DAGExecutor:
             self.redis = None
             self.connected = False
 
+    def _publish_event(self, query_id: str, event: dict) -> None:
+        """Publish a live execution event to the SSE channel the API gateway streams
+        (aarex:execution:{query_id}). Best-effort."""
+        if not self.connected or not self.redis:
+            return
+        try:
+            self.redis.publish(f"aarex:execution:{query_id}", orjson.dumps(event).decode("utf-8"))
+        except Exception:
+            pass
+
     async def execute_dag(self, dag: ExecutionDAG) -> Dict[str, Any]:
         logger.info("Starting DAG execution", dag_id=str(dag.dag_id), query_id=str(dag.query_id))
         
@@ -73,48 +83,46 @@ class DAGExecutor:
 
         # Update DAG status to RUNNING in DB
         await self._update_dag_db(dag.dag_id, "RUNNING", start_time=dt.datetime.utcnow())
-        
+
+        # Emit an init event so the inspector can render the DAG and follow live progress
+        self._publish_event(state_dict["query_id"], {
+            "event": "init",
+            "dag_id": str(dag.dag_id),
+            "query_id": state_dict["query_id"],
+            "planner_strategy": dag.planner_strategy,
+            "status": "running",
+            "total_nodes": len(dag.nodes),
+            "nodes": {
+                n.node_id: {"node_id": n.node_id, "node_type": str(n.node_type), "status": "pending"}
+                for n in dag.nodes
+            },
+        })
+
         try:
             # 2. Iterate through levels sequentially
             for lvl_idx, level_nodes in enumerate(levels):
                 logger.info(f"Processing Level {lvl_idx}", node_ids=[n.node_id for n in level_nodes])
                 
-                # Check circuit breaker before executing level
-                from circuit_breaker import CircuitBreaker, CircuitBreakerOpenError
-                cb = CircuitBreaker()
-                
-                # Prepare task payloads
+                # Prepare task payloads and execute each node in-process.
+                # We deliberately run locally rather than dispatching to Celery: the
+                # embedded worker only consumes the default queue while tasks target
+                # named queues (retrieval/reranking/...), so Celery dispatch would never
+                # complete. Local execution reaches every service via httpx and writes
+                # task status to the DB, which is what level-completion polling reads.
                 dispatched_tasks = []
                 for node in level_nodes:
-                    # Resolve payload based on node type
                     payload = self._build_task_payload(node, state_dict)
-                    
-                    # Ensure database has this task registered
                     task_id = await self._ensure_task_in_db(dag.dag_id, node)
                     payload["task_id"] = str(task_id)
-                    
-                    # Dispatch via Celery or run locally in fallback mode
                     task_name = self._get_task_name(node.node_type, node.node_id)
-                    
-                    try:
-                        # Check circuit breaker for target service
-                        cb_service = task_name.split(".")[-1]
-                        state = cb.get_status(cb_service)
-                        if state == "OPEN":
-                            raise CircuitBreakerOpenError(cb_service)
-                            
-                        # Try Celery dispatch
-                        # Use delay/apply_async. If broker isn't active, this raises exception
-                        if not celery_app.broker_connection().connected:
-                            raise Exception("Celery broker disconnected")
-                            
-                        celery_app.send_task(task_name, args=[payload], queue=self._get_queue(node.node_type))
-                        logger.info("Dispatched task to Celery", task_name=task_name, node_id=node.node_id)
-                    except Exception as e:
-                        logger.warning(f"Failed to dispatch to Celery: {e}. Executing task in-process.")
-                        # Direct local execution fallback
-                        await self._execute_task_locally(task_name, payload)
-                        
+
+                    self._publish_event(state_dict["query_id"], {
+                        "event": "node_update", "node_id": node.node_id, "status": "running"
+                    })
+                    await self._execute_task_locally(task_name, payload)
+                    self._publish_event(state_dict["query_id"], {
+                        "event": "node_update", "node_id": node.node_id, "status": "success"
+                    })
                     dispatched_tasks.append((node.node_id, task_id))
                     
                 # 3. Poll PostgreSQL execution_tasks to detect level completion
@@ -146,7 +154,15 @@ class DAGExecutor:
             # Set DAG status to SUCCESS in DB
             await self._update_dag_db(dag.dag_id, "SUCCESS", end_time=dt.datetime.utcnow())
             logger.info("DAG execution completed successfully", dag_id=str(dag.dag_id))
-            
+
+            # Final SSE event with the synthesized answer
+            self._publish_event(state_dict["query_id"], {
+                "event": "complete",
+                "status": "SUCCESS",
+                "response": state_dict["response"],
+                "citations": state_dict["citations"],
+            })
+
             return {
                 "dag_id": str(dag.dag_id),
                 "status": "SUCCESS",
@@ -157,20 +173,15 @@ class DAGExecutor:
         except Exception as err:
             logger.error("DAG execution failed", dag_id=str(dag.dag_id), error=str(err))
             await self._update_dag_db(dag.dag_id, "FAILED", end_time=dt.datetime.utcnow())
+            self._publish_event(state_dict["query_id"], {
+                "event": "complete", "status": "FAILED", "error": str(err),
+            })
             
             # Publish failed event to task.failed.dlq
             try:
-                producer = SharedKafkaProducer()
-                await producer.publish(
-                    "task.failed.dlq",
-                    {
-                        "dag_id": str(dag.dag_id),
-                        "query_id": str(dag.query_id),
-                        "error": str(err),
-                        "timestamp": dt.datetime.utcnow().isoformat()
-                    },
-                    key=str(dag.dag_id)
-                )
+                from shared.kafka.dlq_publisher import DLQPublisher
+                dlq_pub = DLQPublisher()
+                await dlq_pub.publish_failed_dag(str(dag.dag_id), str(dag.query_id), err)
             except Exception as e:
                 logger.error("Failed to publish to DLQ", error=str(e))
                 

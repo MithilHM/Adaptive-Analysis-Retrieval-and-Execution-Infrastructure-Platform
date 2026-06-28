@@ -136,13 +136,16 @@ def upgrade() -> None:
         sa.Column('id', sa.UUID(), nullable=False),
         sa.Column('doc_id', sa.String(), nullable=True),
         sa.Column('content', sa.Text(), nullable=True),
-        sa.Column('embedding', sa.UserDefinedType(), nullable=True), # vector(384) column
+        # embedding (vector(768)) is added below via raw SQL — pgvector's type
+        # isn't a stock SQLAlchemy type, so we add the column with the real type.
+        # Dimension is 768 to match the Gemini embeddings (gemini-embedding-001,
+        # outputDimensionality=768) used by the retrieval/query-intelligence services.
         sa.Column('metadata', postgresql.JSONB(astext_type=sa.Text()), nullable=True),
         sa.Column('created_at', sa.DateTime(timezone=True), nullable=True),
         sa.PrimaryKeyConstraint('id')
     )
-    # Alter vector type for embedding column
-    op.execute("ALTER TABLE document_embeddings ALTER COLUMN embedding TYPE vector(384);")
+    # Add the pgvector column with its native type
+    op.execute("ALTER TABLE document_embeddings ADD COLUMN embedding vector(768);")
     # Add IVFFlat index
     op.execute("CREATE INDEX ON document_embeddings USING ivfflat (embedding vector_cosine_ops) WITH (lists=100);")
 

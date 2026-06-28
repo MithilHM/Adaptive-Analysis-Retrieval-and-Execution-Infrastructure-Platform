@@ -1,5 +1,0 @@
-{
-  "/page": "app/page.js",
-  "/workbench/page": "app/workbench/page.js",
-  "/api/search/route": "app/api/search/route.js"
-}

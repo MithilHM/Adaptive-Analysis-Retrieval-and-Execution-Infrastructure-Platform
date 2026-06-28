@@ -66,6 +66,38 @@ app.add_middleware(
 # GZip Middleware
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
+# Load Shedding Middleware
+@app.middleware("http")
+async def load_shedding_middleware(request: Request, call_next):
+    # In a real system, we'd check Celery queue depths via Redis.
+    # For demonstration, we'll check a simple Redis counter for active requests.
+    try:
+        cache = getattr(request.app.state, 'cache', None)
+        if cache and cache.client:
+            active_requests = await cache.client.incr("aarex:active_requests")
+            
+            # Shed load if more than 500 concurrent requests are active
+            if active_requests > 500:
+                await cache.client.decr("aarex:active_requests")
+                return JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    content={"detail": "Service overloaded. Please try again later."},
+                    headers={"Retry-After": "5"}
+                )
+            
+            response = await call_next(request)
+            await cache.client.decr("aarex:active_requests")
+            return response
+    except Exception:
+        # Failsafe if Redis drops, don't crash the request
+        try:
+            if getattr(request.app.state, 'cache', None):
+                await request.app.state.cache.client.decr("aarex:active_requests")
+        except Exception:
+            pass
+            
+    return await call_next(request)
+
 # Request ID & Structured Logging Middleware
 @app.middleware("http")
 async def logging_and_request_id_middleware(request: Request, call_next):

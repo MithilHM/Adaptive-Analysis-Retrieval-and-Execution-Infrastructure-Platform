@@ -1,0 +1,120 @@
+# docker-compose.override.yml
+# Auto-merged on top of docker-compose.yml by `docker compose`.
+# Purpose: make the stack actually runnable on a trimmed-down local setup.
+#  - Postgres -> pgvector image (migration 001 needs the `vector` extension)
+#  - Prometheus/Grafana/Jaeger moved behind an "obs" profile so they don't start by default
+#  - Fill in env vars that services read but the base compose never passes
+#  - LLM gateway forced into mock mode (blank ANTHROPIC_API_KEY)
+#  - Telemetry export disabled (blank OTEL endpoint) since Jaeger is dropped
+#  - Mount a corpus + faiss volume so real ingested documents persist across restarts
+
+services:
+  postgres:
+    # pgvector image is required by migration 001 (CREATE EXTENSION vector).
+    # NB: base compose maps host port 5433->5432 to avoid a clash with another
+    # local Postgres. Services inside the network still use postgres:5432.
+    image: pgvector/pgvector:pg16
+
+  neo4j:
+    # The base healthcheck uses curl, which isn't in the neo4j:5-community image,
+    # so it always reports "unhealthy" even though Neo4j is fine. Use cypher-shell.
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p neo4j_password 'RETURN 1' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # --- Observability: opt-in only via `--profile obs` ---
+  prometheus:
+    profiles: ["obs"]
+  grafana:
+    profiles: ["obs"]
+  jaeger:
+    profiles: ["obs"]
+
+  api-gateway:
+    environment:
+      - DEV_MODE=true
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+      # Hybrid offload: DATABASE_URL/CACHE_REDIS_URL come from .env (Neon / Upstash
+      # when set; otherwise blank -> falls back to the local containers).
+      - DATABASE_URL=${DATABASE_URL}
+      - CACHE_REDIS_URL=${CACHE_REDIS_URL:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - EMBEDDING_DIM=${EMBEDDING_DIM:-768}
+
+  query-intelligence:
+    environment:
+      - DEV_MODE=true
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+      - DATABASE_URL=${DATABASE_URL}
+      - CACHE_REDIS_URL=${CACHE_REDIS_URL:-}
+      # Query classification now embeds via the Gemini API (no local model load).
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - EMBEDDING_DIM=${EMBEDDING_DIM:-768}
+
+  adaptive-planner:
+    environment:
+      - DEV_MODE=true
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+      - DATABASE_URL=${DATABASE_URL}
+      - CACHE_REDIS_URL=${CACHE_REDIS_URL:-}
+
+  retrieval-service:
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CACHE_REDIS_URL=${CACHE_REDIS_URL:-}
+      - DATABASE_URL=${DATABASE_URL}
+      - NEO4J_USER=neo4j
+      # Vector search stays local in FAISS, but embeddings are offloaded to Gemini.
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - EMBEDDING_DIM=${EMBEDDING_DIM:-768}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+      # Where the ingestion pipeline reads documents from, and where FAISS persists
+      - CORPUS_DIR=/app/data/corpus
+      - FAISS_INDEX_PATH=/app/data/faiss/aarex
+    volumes:
+      - ./data/corpus:/app/data/corpus
+      - faiss_data:/app/data/faiss
+
+  ranking-fusion:
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+
+  verification-service:
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+
+  context-optimizer:
+    environment:
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+
+  llm-gateway:
+    environment:
+      # Anthropic left blank -> Claude disabled. Gemini key is passed through so the
+      # gateway runs LIVE on Gemini (anthropic_client checks Gemini first). Blank it
+      # to fall back to mock mode with no code changes.
+      - ANTHROPIC_API_KEY=
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - DATABASE_URL=${DATABASE_URL}
+      - REDIS_URL=redis://redis:6379/0
+      - CACHE_REDIS_URL=${CACHE_REDIS_URL:-}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+
+  execution-worker:
+    # One replica is plenty for a single-user demo and keeps RAM down on a 16 GB laptop.
+    deploy:
+      replicas: 1
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - CACHE_REDIS_URL=${CACHE_REDIS_URL:-}
+      - DATABASE_URL=${DATABASE_URL}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - EMBEDDING_DIM=${EMBEDDING_DIM:-768}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - OTEL_EXPORTER_OTLP_ENDPOINT=
+
+volumes:
+  faiss_data:

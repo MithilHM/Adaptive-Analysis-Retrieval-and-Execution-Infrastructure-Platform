@@ -10,9 +10,15 @@ class CrossEncoderReranker:
         self.model_name = model_name or os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
         self.model = None
         self.connected = False
-        self._load_model()
+        # Lazy load: the ~260 MB cross-encoder is only loaded on first actual rerank,
+        # so the service starts instantly and never pays the cost when the planner
+        # leaves reranking off (the default on no-GPU machines).
+        self._load_attempted = False
 
-    def _load_model(self):
+    def _ensure_loaded(self):
+        if self._load_attempted:
+            return
+        self._load_attempted = True
         try:
             from sentence_transformers import CrossEncoder
             self.model = CrossEncoder(self.model_name)
@@ -26,6 +32,7 @@ class CrossEncoderReranker:
     def rerank(self, query: str, documents: List[RetrievedDocument], top_k: int = 10) -> List[RetrievedDocument]:
         if not documents:
             return []
+        self._ensure_loaded()
             
         start_positions = {doc.doc_id: idx for idx, doc in enumerate(documents)}
         

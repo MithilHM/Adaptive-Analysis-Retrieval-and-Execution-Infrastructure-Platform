@@ -15,6 +15,7 @@ from shared.db.models import Query
 from shared.models.query_models import QueryType
 from shared.utils.telemetry import setup_telemetry
 from shared.utils.cache import CacheClient
+from shared.utils.quota import ProviderQuota
 from shared.utils.logging import configure_logging, get_logger
 from gateway.prompt_builder import PromptBuilder
 from gateway.anthropic_client import AnthropicGateway
@@ -43,7 +44,8 @@ async def lifespan(app: FastAPI):
     
     cache = CacheClient()
     app.state.cache = cache
-    
+    app.state.quota = ProviderQuota(cache)
+
     kafka_producer = SharedKafkaProducer()
     app.state.kafka_producer = kafka_producer
     
@@ -83,9 +85,19 @@ async def execute_generation(req: GenerateRequest, request: Request):
         token_allocation=req.token_allocation
     )
     
-    # 2. Invoke LLM Gateway
-    res = await gateway.generate(prompt, max_tokens=req.max_tokens)
-    
+    # 2. Provider quota budget: stay inside the Gemini free tier. If exhausted,
+    #    degrade gracefully to a grounded mock answer instead of erroring or
+    #    burning quota we don't have.
+    quota: ProviderQuota = request.app.state.quota
+    quota_ok, quota_info = await quota.allow("gemini_gen")
+    if quota_ok and not gateway.mock_mode:
+        res = await gateway.generate(prompt, max_tokens=req.max_tokens)
+        await quota.record("gemini_gen")
+    else:
+        if not quota_ok:
+            logger.warning("Gemini quota budget hit; serving degraded mock", reason=quota_info.get("reason"))
+        res = await gateway._generate_mock(prompt)
+
     # 3. Extract citations (simple check of '[Doc N]' strings present in output)
     import re
     citations = list(set(re.findall(r'\[Doc \d+\]', res["content"])))
@@ -165,6 +177,13 @@ async def execute_generation_stream(req: GenerateRequest):
             yield f"data: {err_payload}\n\n"
 
     return StreamingResponse(sse_generator(), media_type="text/event-stream")
+
+@app.get("/quota", status_code=status.HTTP_200_OK)
+@app.get("/api/v1/quota", status_code=status.HTTP_200_OK)
+async def quota_status(request: Request):
+    """Remaining per-provider free-tier budget (for the UI quota badge / alerts)."""
+    quota: ProviderQuota = request.app.state.quota
+    return await quota.status()
 
 @app.get("/health", status_code=status.HTTP_200_OK)
 @app.get("/api/v1/health", status_code=status.HTTP_200_OK)

@@ -1,11 +1,14 @@
 import numpy as np
-from sentence_transformers import SentenceTransformer
+from shared.utils.embeddings import GeminiEmbedder
 from shared.models.query_models import QueryType
 
 class QueryClassifier:
-    def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2"):
-        self.model = SentenceTransformer(model_name)
-        
+    def __init__(self, model_name: str = None):
+        # Embeddings come from the Gemini API (shared, in-process memoized) instead
+        # of a local sentence-transformer, so this service no longer loads ~0.4 GB
+        # of model weights at startup.
+        self.embedder = GeminiEmbedder()
+
         # Prototype sentences for centroid calculations
         self.prototypes = {
             QueryType.FACTUAL: [
@@ -50,7 +53,7 @@ class QueryClassifier:
 
     def _precompute_centroids(self):
         for q_type, sentences in self.prototypes.items():
-            embeddings = self.model.encode(sentences)
+            embeddings = self.embedder.embed_batch_sync(sentences)
             # Compute centroid vector (mean across sentences)
             centroid = np.mean(embeddings, axis=0)
             self.centroids[q_type] = centroid
@@ -63,7 +66,7 @@ class QueryClassifier:
         return float(np.dot(v1, v2) / (norm_v1 * norm_v2))
 
     def classify_query_type(self, query: str) -> tuple[QueryType, float]:
-        query_emb = self.model.encode(query)
+        query_emb = self.embedder.embed_sync(query)
         
         best_type = QueryType.FACTUAL
         max_similarity = -1.0

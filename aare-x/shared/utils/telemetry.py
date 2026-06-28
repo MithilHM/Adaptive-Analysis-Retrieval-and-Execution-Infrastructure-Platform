@@ -6,7 +6,9 @@ from opentelemetry.trace import Tracer, Span
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+# Note: the OTLP exporter (opentelemetry-exporter-otlp) is imported lazily inside
+# setup_telemetry so services that don't ship that package (and run with export
+# disabled) don't fail at import time.
 
 _tracer_provider: Optional[TracerProvider] = None
 
@@ -23,13 +25,17 @@ def setup_telemetry(service_name: str, service_version: str = "2.0.0") -> None:
     })
 
     provider = TracerProvider(resource=resource)
-    try:
-        otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=True)
-        processor = BatchSpanProcessor(otlp_exporter)
-        provider.add_span_processor(processor)
-    except Exception as e:
-        print(f"Failed to initialize OTLP Span Exporter: {e}. Falling back to console tracer.")
-        # Fall back to no-op or console processor if Jaeger is missing
+    # An empty endpoint disables span export entirely (no-op tracing). This lets us
+    # drop the Jaeger container without the OTLP exporter spamming connection errors.
+    if endpoint and endpoint.strip():
+        try:
+            from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+            otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=True)
+            processor = BatchSpanProcessor(otlp_exporter)
+            provider.add_span_processor(processor)
+        except Exception as e:
+            print(f"Failed to initialize OTLP Span Exporter: {e}. Falling back to console tracer.")
+            # Fall back to no-op or console processor if Jaeger is missing
 
     trace.set_tracer_provider(provider)
     _tracer_provider = provider

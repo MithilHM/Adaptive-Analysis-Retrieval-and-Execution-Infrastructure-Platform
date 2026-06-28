@@ -5,4 +5,13 @@ test_execution_temp.db
 .idea/
 .vscode/
 node_modules/
+.env
+.env.*
+# Keep the committed template even though .env.* is ignored above.
+!.env.example
+.next/
+# Build artifacts / local indexes
+*.tsbuildinfo
+faiss_data/
+*.faiss
 

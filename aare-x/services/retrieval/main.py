@@ -11,12 +11,18 @@ from shared.models.retrieval_models import RetrievalResult, RetrievalType
 from shared.utils.telemetry import setup_telemetry
 from shared.utils.cache import CacheClient
 from shared.utils.logging import configure_logging, get_logger
-from services.retrieval.retrievers.bm25_retriever import BM25Retriever
-from services.retrieval.retrievers.vector_retriever import VectorRetriever
-from services.retrieval.retrievers.graph_retriever import GraphRetriever
-from services.retrieval.retrievers.temporal_retriever import TemporalRetriever
-from services.retrieval.retrievers.sample_data_loader import seed_sample_data
-from services.retrieval.orchestrator import RetrievalOrchestrator
+from retrievers.bm25_retriever import BM25Retriever
+from retrievers.vector_retriever import VectorRetriever
+from retrievers.graph_retriever import GraphRetriever
+from retrievers.temporal_retriever import TemporalRetriever
+from retrievers.sample_data_loader import seed_sample_data
+from orchestrator import RetrievalOrchestrator
+from ingestion.document_ingestor import (
+    ingest_corpus_directory,
+    ingest_document,
+    rebuild_in_memory_from_bm25,
+    opensearch_doc_count,
+)
 
 # Configure logging
 configure_logging("retrieval")
@@ -56,11 +62,24 @@ async def lifespan(app: FastAPI):
     await vector_retriever.setup()
     await graph_retriever.setup()
     
-    # Seed sample database
-    logger.info("Seeding sample documents database...")
-    count = await seed_sample_data(bm25_retriever, vector_retriever, graph_retriever)
-    logger.info("Sample documents seeded successfully.", count=count)
-    
+    # Decide what to index at startup. Priority:
+    #   1. Documents already persisted in OpenSearch  -> rebuild in-memory indexes (durable data wins)
+    #   2. Files present in the corpus directory       -> ingest them for real
+    #   3. Otherwise                                    -> fall back to the 5-article demo seed
+    corpus_dir = os.getenv("CORPUS_DIR", "/app/data/corpus")
+    existing = await opensearch_doc_count(bm25_retriever)
+    if existing > 0:
+        logger.info("Found persisted documents in OpenSearch; rebuilding in-memory indexes.", count=existing)
+        await rebuild_in_memory_from_bm25(bm25_retriever, vector_retriever, graph_retriever)
+    else:
+        ingested = await ingest_corpus_directory(bm25_retriever, vector_retriever, graph_retriever, corpus_dir)
+        if ingested["chunks"] > 0:
+            logger.info("Ingested real corpus at startup.", **ingested)
+        else:
+            logger.info("No persisted or corpus documents found; seeding demo articles...")
+            count = await seed_sample_data(bm25_retriever, vector_retriever, graph_retriever)
+            logger.info("Demo documents seeded.", count=count)
+
     # Create orchestrator
     orchestrator = RetrievalOrchestrator(
         bm25=bm25_retriever,
@@ -168,6 +187,47 @@ async def retrieve_inspect_side_by_side(body: Dict[str, Any]):
             "TEMPORAL": temporal_res.model_dump()
         }
     }
+
+@app.post("/ingest", response_model=Dict[str, Any])
+@app.post("/api/v1/ingest", response_model=Dict[str, Any])
+async def ingest_documents(body: Dict[str, Any] = None):
+    """Ingest real documents into BM25 + Vector + Graph stores.
+
+    Two modes:
+      - Inline text: POST {"title": "...", "content": "..."}  (or a list under "documents")
+      - Corpus dir:  POST {} or {"corpus_dir": "/app/data/corpus"} to ingest mounted files
+    """
+    body = body or {}
+
+    # Mode A: inline document(s)
+    docs = body.get("documents")
+    if docs is None and body.get("content"):
+        docs = [{"title": body.get("title", "Untitled"), "content": body["content"],
+                 "source": body.get("source", "api"), "domain": body.get("domain", "user")}]
+
+    if docs:
+        total = 0
+        results = []
+        for d in docs:
+            if not d.get("content"):
+                continue
+            n = await ingest_document(
+                bm25_retriever, vector_retriever, graph_retriever,
+                title=d.get("title", "Untitled"),
+                content=d["content"],
+                source=d.get("source", "api"),
+                domain=d.get("domain", "user"),
+                doc_type=d.get("doc_type", "document"),
+            )
+            total += n
+            results.append({"title": d.get("title", "Untitled"), "chunks": n})
+        return {"mode": "inline", "documents": len(results), "chunks": total, "results": results}
+
+    # Mode B: corpus directory
+    corpus_dir = body.get("corpus_dir") or os.getenv("CORPUS_DIR", "/app/data/corpus")
+    summary = await ingest_corpus_directory(bm25_retriever, vector_retriever, graph_retriever, corpus_dir)
+    return {"mode": "corpus", "corpus_dir": corpus_dir, **summary}
+
 
 @app.get("/health", status_code=status.HTTP_200_OK)
 @app.get("/api/v1/health", status_code=status.HTTP_200_OK)

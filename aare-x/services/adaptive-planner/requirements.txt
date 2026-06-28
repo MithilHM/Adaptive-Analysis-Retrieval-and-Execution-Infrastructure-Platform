@@ -9,4 +9,6 @@ prometheus-fastapi-instrumentator
 orjson
 structlog
 asyncpg
-sqlalchemy
+sqlalchemy[asyncio]
+redis
+numpy

@@ -2,9 +2,14 @@ fastapi
 uvicorn
 pydantic
 anthropic
+sqlalchemy[asyncio]
+asyncpg
+redis
+numpy
 kafka-python-ng
 opentelemetry-api
 opentelemetry-sdk
 prometheus-fastapi-instrumentator
 orjson
 structlog
+tenacity

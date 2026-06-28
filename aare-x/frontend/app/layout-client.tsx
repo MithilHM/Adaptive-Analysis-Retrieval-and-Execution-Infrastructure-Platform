@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useStore } from '@/lib/store';
 import { checkHealth } from '@/lib/api';
-import { Activity, Layers, Cpu, PiggyBank, CpuIcon } from 'lucide-react';
+import { Activity, Layers, Cpu, PiggyBank, CpuIcon, GitCompare } from 'lucide-react';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -57,38 +57,64 @@ function LayoutShell({ children }: LayoutShellProps) {
 
   const navLinks = [
     { label: 'Workbench (Demo)', path: '/workbench', icon: Layers },
-    { label: 'Technical Inspector', path: '/inspector', icon: Activity }
+    { label: 'Technical Inspector', path: '/inspector', icon: Activity },
+    { label: 'Architecture Walkthrough', path: '/walkthrough', icon: Cpu },
+    { label: 'Naive RAG vs. AARE-X', path: '/compare', icon: GitCompare }
   ];
 
   return (
-    <div className="flex flex-col h-screen overflow-hidden text-slate-700 bg-gradient-to-br from-[#E2F1F3] via-[#F2F8F9] to-[#E5EBF2] font-sans antialiased">
+    <div className="flex flex-col h-screen overflow-hidden text-[#202124] bg-white font-sans antialiased">
       <HealthPoller />
       
       {/* 1. TOP HEADER */}
       <header className="flex items-center justify-between h-16 bg-transparent px-8 pt-4 z-20 shrink-0 select-none">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-8">
           {/* Stylized A Logo */}
-          <div className="w-10 h-10 flex items-center justify-center">
-            <svg viewBox="0 0 100 100" className="w-9 h-9" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <defs>
-                <linearGradient id="aLogoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#3B82F6" />
-                  <stop offset="40%" stopColor="#2563EB" />
-                  <stop offset="100%" stopColor="#10B981" />
-                </linearGradient>
-              </defs>
-              <path d="M50 12 L15 82 L32 82 L50 44 L68 82 L85 82 Z" fill="url(#aLogoGrad)" />
-              <path d="M38 64 H62 V72 H38 Z" fill="url(#aLogoGrad)" opacity="0.85" />
-            </svg>
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 flex items-center justify-center">
+              <svg viewBox="0 0 100 100" className="w-9 h-9" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="aLogoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#3B82F6" />
+                    <stop offset="40%" stopColor="#2563EB" />
+                    <stop offset="100%" stopColor="#10B981" />
+                  </linearGradient>
+                </defs>
+                <path d="M50 12 L15 82 L32 82 L50 44 L68 82 L85 82 Z" fill="url(#aLogoGrad)" />
+                <path d="M38 64 H62 V72 H38 Z" fill="url(#aLogoGrad)" opacity="0.85" />
+              </svg>
+            </div>
+            <div className="flex flex-col">
+              <h1 className="font-sans text-xl font-bold tracking-tight text-slate-800 leading-none">
+                AARE-X
+              </h1>
+              <span className="text-xs text-slate-500 font-medium mt-1">
+                Advanced Search Workbench
+              </span>
+            </div>
           </div>
-          <div className="flex flex-col">
-            <h1 className="font-sans text-xl font-bold tracking-tight text-slate-800 leading-none">
-              AARE-X
-            </h1>
-            <span className="text-xs text-slate-500 font-medium mt-1">
-              Advanced Search Workbench
-            </span>
-          </div>
+
+          {/* Navigation Links */}
+          <nav className="flex items-center gap-2">
+            {navLinks.map((link) => {
+              const LinkIcon = link.icon;
+              const isActive = pathname === link.path;
+              return (
+                <Link
+                  key={link.path}
+                  href={link.path}
+                  className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    isActive
+                      ? 'bg-slate-100 text-slate-800 border border-slate-200'
+                      : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  <LinkIcon className="w-3.5 h-3.5" />
+                  {link.label}
+                </Link>
+              );
+            })}
+          </nav>
         </div>
 
         {/* Right side status indicators */}

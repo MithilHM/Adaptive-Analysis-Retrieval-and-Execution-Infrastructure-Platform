@@ -1,6 +1,13 @@
+import os
 from dataclasses import dataclass, asdict
 from typing import Dict, Any, List
 from shared.models.query_models import QueryIntent, QueryType
+
+# Heavy CPU models (cross-encoder reranker, NLI verifier) are slow without a GPU.
+# Default them OFF and let the planner enable them only for genuinely complex queries,
+# keeping the common path ~2-4s instead of 6-17s. Flip via env for full-fidelity runs.
+_RERANK_DEFAULT = os.getenv("RERANKING_DEFAULT_ENABLED", "false").lower() == "true"
+_VERIFY_DEFAULT = os.getenv("VERIFICATION_DEFAULT_ENABLED", "false").lower() == "true"
 
 @dataclass
 class PlannerDecision:
@@ -76,14 +83,19 @@ class AdaptivePlannerEngine:
         else:
             top_k = 20
             
-        # 4. RERANKING
-        # Enable if top_k > 5 or complexity != "low"
-        enable_reranking = (top_k > 5) or (complexity.retrieval_cost != "low")
+        # High-complexity gate: only these queries justify the heavy CPU models.
+        high_complexity = (complexity.retrieval_cost == "high") or (complexity.reasoning_depth >= 4)
+
+        # 4. RERANKING (heavy cross-encoder on CPU)
+        if _RERANK_DEFAULT:
+            enable_reranking = (top_k > 5) or (complexity.retrieval_cost != "low")
+        else:
+            enable_reranking = high_complexity
         reranking_model = "bge-reranker-base" if complexity.retrieval_cost == "low" else "bge-reranker-large"
-        
-        # 5. VERIFICATION
-        # Enable if RESEARCH or ANALYTICAL
-        enable_verification = query_type in [QueryType.RESEARCH, QueryType.ANALYTICAL]
+
+        # 5. VERIFICATION (heavy NLI model on CPU)
+        verify_candidates = query_type in [QueryType.RESEARCH, QueryType.ANALYTICAL]
+        enable_verification = verify_candidates if _VERIFY_DEFAULT else (verify_candidates and high_complexity)
         # Threshold: FACTUAL 0.65, RESEARCH 0.75, ANALYTICAL 0.8
         if query_type == QueryType.FACTUAL:
             verification_threshold = 0.65

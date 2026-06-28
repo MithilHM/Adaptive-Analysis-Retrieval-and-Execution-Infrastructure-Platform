@@ -1,6 +1,7 @@
 fastapi
 uvicorn
 opensearch-py
+aiohttp
 neo4j
 faiss-cpu
 sentence-transformers
@@ -11,6 +12,8 @@ prometheus-fastapi-instrumentator
 pydantic
 sqlalchemy
 asyncpg
+redis
 structlog
 opentelemetry-api
 opentelemetry-sdk
+pypdf

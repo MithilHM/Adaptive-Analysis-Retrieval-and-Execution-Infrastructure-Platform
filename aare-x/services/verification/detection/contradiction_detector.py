@@ -8,9 +8,14 @@ class ContradictionDetector:
         self.model_name = model_name or os.getenv("CONTRADICTION_MODEL", "cross-encoder/nli-deberta-v3-small")
         self.model = None
         self.connected = False
-        self._load_model()
+        # Lazy load: the ~270 MB NLI model loads only on first contradiction check,
+        # so verification being off by default costs nothing at startup.
+        self._load_attempted = False
 
-    def _load_model(self):
+    def _ensure_loaded(self):
+        if self._load_attempted:
+            return
+        self._load_attempted = True
         try:
             from sentence_transformers import CrossEncoder
             self.model = CrossEncoder(self.model_name)
@@ -29,6 +34,8 @@ class ContradictionDetector:
                 "contradicting_pairs": [],
                 "contradiction_summary": "Not enough documents to run contradiction checks."
             }
+
+        self._ensure_loaded()
 
         pairs = []
         doc_pairs = []

@@ -5,30 +5,12 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional, Tuple
 import numpy as np
 import faiss
-from sentence_transformers import SentenceTransformer
 
 from shared.models.retrieval_models import RetrievalResult, RetrievedDocument, RetrievalType
-
-class EmbeddingModel:
-    _instance: Optional['EmbeddingModel'] = None
-    _lock = threading.Lock()
-
-    def __new__(cls, *args, **kwargs):
-        with cls._lock:
-            if cls._instance is None:
-                cls._instance = super(EmbeddingModel, cls).__new__(cls)
-                cls._instance.model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
-        return cls._instance
-
-    def encode(self, texts: List[str], batch_size: int = 32) -> np.ndarray:
-        return self.model.encode(texts, batch_size=batch_size, show_progress_bar=False)
-
-    def encode_single(self, text: str) -> np.ndarray:
-        # Check cache first (can layer redis check if passed, otherwise compute directly)
-        return self.model.encode(text, show_progress_bar=False)
+from shared.utils.embeddings import GeminiEmbedder, EMBED_DIM
 
 class FAISSIndex:
-    def __init__(self, dimension: int = 384):
+    def __init__(self, dimension: int = EMBED_DIM):
         self.dimension = dimension
         self.index = faiss.IndexFlatIP(dimension) # Inner product index
         self.doc_id_map: Dict[int, str] = {}
@@ -87,8 +69,8 @@ class VectorRetriever:
     def __init__(self, db_session=None, cache_client=None):
         self.db = db_session
         self.cache = cache_client
-        self.embedder = EmbeddingModel()
-        self.faiss_idx = FAISSIndex(dimension=384)
+        self.embedder = GeminiEmbedder()
+        self.faiss_idx = FAISSIndex(dimension=EMBED_DIM)
         self.document_store: Dict[str, dict] = {} # Mock fallback db
 
     async def setup(self) -> None:
@@ -105,11 +87,11 @@ class VectorRetriever:
         }
         self.document_store[doc_id] = doc
         
-        # 1. Encode
-        emb = self.embedder.encode_single(content)
-        
+        # 1. Encode (Gemini embeddings API; falls back to local hashing offline)
+        emb = await self.embedder.embed(content)
+
         # 2. Add to FAISS index
-        self.faiss_idx.add_documents([doc], np.array([emb]))
+        self.faiss_idx.add_documents([doc], np.array([emb], dtype=np.float32))
         
         # 3. Cache embedding if Redis cache is present
         if self.cache:
@@ -131,7 +113,7 @@ class VectorRetriever:
                 print(f"Redis cache get_embedding failed: {e}")
                 
         if emb is None:
-            emb = self.embedder.encode_single(query)
+            emb = await self.embedder.embed(query)
             if self.cache:
                 try:
                     await self.cache.set_embedding(query, emb)

@@ -2,35 +2,162 @@ import os
 import time
 import asyncio
 import random
+import urllib.request
+import urllib.error
+import json
 from typing import Dict, Any, AsyncGenerator, List, Optional
-import anthropic
+from functools import wraps
+
+class CircuitBreakerOpenException(Exception):
+    pass
+
+class CircuitBreaker:
+    def __init__(self, max_failures=3, reset_timeout=60.0):
+        self.max_failures = max_failures
+        self.reset_timeout = reset_timeout
+        self.failures = 0
+        self.last_failure_time = 0
+        self.is_open = False
+
+    def record_failure(self):
+        self.failures += 1
+        self.last_failure_time = time.time()
+        if self.failures >= self.max_failures:
+            self.is_open = True
+            print(f"Circuit breaker tripped! Open for {self.reset_timeout}s.")
+
+    def record_success(self):
+        if self.is_open:
+            print("Circuit breaker closed (recovered).")
+        self.failures = 0
+        self.is_open = False
+
+    def can_execute(self):
+        if not self.is_open:
+            return True
+        if time.time() - self.last_failure_time > self.reset_timeout:
+            return True # Half-open
+        return False
+
+# Global circuit breakers for LLM APIs
+cb_gemini = CircuitBreaker()
+cb_anthropic = CircuitBreaker()
 
 class AnthropicGateway:
     def __init__(self, api_key: Optional[str] = None):
-        key = api_key or os.getenv("ANTHROPIC_API_KEY", "")
+        self.gemini_key = os.getenv("GEMINI_API_KEY", "")
+        anthropic_key = api_key or os.getenv("ANTHROPIC_API_KEY", "")
+        
+        self.mock_mode = False
+        self.use_gemini = False
         self.model = "claude-sonnet-4-20250514"
         
-        # Check if key is placeholder or empty to enable Mock Mode
-        is_placeholder = "your_anthropic" in key.lower() or not key.strip()
-        if is_placeholder:
-            print("Anthropic API key is missing or placeholder. Running in Mock Mode.")
+        # Check if Gemini key is present first
+        if self.gemini_key and "your_gemini" not in self.gemini_key.lower() and len(self.gemini_key.strip()) > 5:
+            self.use_gemini = True
+            self.model = "gemini-2.5-flash-lite"
             self.client = None
-            self.mock_mode = True
-        else:
+            print("Using Gemini API for LLM Gateway.")
+        elif anthropic_key and "your_anthropic" not in anthropic_key.lower() and len(anthropic_key.strip()) > 5:
+            self.use_gemini = False
+            import anthropic
             try:
-                self.client = anthropic.AsyncAnthropic(api_key=key)
-                self.mock_mode = False
+                self.client = anthropic.AsyncAnthropic(api_key=anthropic_key)
+                self.model = "claude-sonnet-4-20250514"
+                print("Using Anthropic API for LLM Gateway.")
             except Exception as e:
                 print(f"Failed to initialize Anthropic Client: {e}. Running in Mock Mode.")
                 self.client = None
                 self.mock_mode = True
+        else:
+            print("No valid API keys found. Running in Mock Mode.")
+            self.client = None
+            self.mock_mode = True
 
     async def generate(self, prompt: Dict[str, str], max_tokens: int = 1500) -> Dict[str, Any]:
         if self.mock_mode:
             return await self._generate_mock(prompt)
+            
+        try:
+            if self.use_gemini:
+                if not cb_gemini.can_execute():
+                    print("Gemini circuit breaker open, falling back to mock.")
+                    return await self._generate_mock(prompt)
+                res = await self._generate_gemini(prompt, max_tokens)
+                cb_gemini.record_success()
+                return res
 
-        # Generate with exponential backoff retry loop
-        return await self.generate_with_retry(prompt, max_tokens)
+            if not cb_anthropic.can_execute():
+                print("Anthropic circuit breaker open, falling back to mock.")
+                return await self._generate_mock(prompt)
+            # Generate with exponential backoff retry loop
+            res = await self.generate_with_retry(prompt, max_tokens)
+            cb_anthropic.record_success()
+            return res
+        except Exception as e:
+            if self.use_gemini:
+                cb_gemini.record_failure()
+            else:
+                cb_anthropic.record_failure()
+            print(f"API call failed: {e}. Circuit breaker recorded failure. Falling back to mock.")
+            return await self._generate_mock(prompt)
+
+    async def _generate_gemini(self, prompt: Dict[str, str], max_tokens: int) -> Dict[str, Any]:
+        start_time = time.time()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.gemini_key}"
+        
+        payload = {
+            "systemInstruction": {
+                "parts": [
+                    {
+                        "text": prompt["system"]
+                    }
+                ]
+            },
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": prompt["user"]
+                        }
+                    ]
+                }
+            ],
+            "generationConfig": {
+                "maxOutputTokens": max_tokens
+            }
+        }
+        
+        # Run in executor thread pool since urllib is synchronous
+        def call_api():
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=30) as response:
+                return response.read().decode("utf-8")
+
+        try:
+            response_text = await asyncio.to_thread(call_api)
+            data = json.loads(response_text)
+            content_text = data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+            usage = data.get("usageMetadata", {})
+            
+            latency = (time.time() - start_time) * 1000.0
+            return {
+                "content": content_text,
+                "usage": {
+                    "input_tokens": usage.get("promptTokenCount", 0),
+                    "output_tokens": usage.get("candidatesTokenCount", 0)
+                },
+                "latency_ms": latency,
+                "model": self.model
+            }
+        except Exception as e:
+            print(f"Gemini API call failed: {e}. Falling back to mock response.")
+            return await self._generate_mock(prompt)
 
     async def generate_with_retry(self, prompt: Dict[str, str], max_tokens: int, max_retries: int = 3) -> Dict[str, Any]:
         base_delay = 1.0
@@ -58,30 +185,38 @@ class AnthropicGateway:
                     "latency_ms": latency,
                     "model": self.model
                 }
-            except anthropic.RateLimitError as e:
-                # 429 Rate limit error, retry with backoff + jitter
-                if attempt == max_retries - 1:
-                    raise e
-                delay = min(max_delay, base_delay * (2 ** attempt))
-                jitter = random.uniform(0, 0.5)
-                print(f"RateLimitError on LLM Gateway. Retrying in {delay + jitter:.2f} seconds...")
-                await asyncio.sleep(delay + jitter)
             except Exception as e:
-                # Catch other API errors and raise
-                raise e
+                # Catch rate limit
+                import anthropic
+                if isinstance(e, anthropic.RateLimitError):
+                    if attempt == max_retries - 1:
+                        raise e
+                    delay = min(max_delay, base_delay * (2 ** attempt))
+                    jitter = random.uniform(0, 0.5)
+                    print(f"RateLimitError on LLM Gateway. Retrying in {delay + jitter:.2f} seconds...")
+                    await asyncio.sleep(delay + jitter)
+                else:
+                    raise e
 
         raise HTTPException(status_code=500, detail="LLM generation retries failed")
 
     async def generate_stream(self, prompt: Dict[str, str], max_tokens: int = 1500) -> AsyncGenerator[str, None]:
         if self.mock_mode:
-            # Yield mock text chunks asynchronously
             mock_res = await self._generate_mock(prompt)
             content = mock_res["content"]
-            # Split into chunks of ~5 characters
             chunk_size = 8
             for i in range(0, len(content), chunk_size):
                 yield content[i:i+chunk_size]
                 await asyncio.sleep(0.04)
+            return
+            
+        if self.use_gemini:
+            res = await self._generate_gemini(prompt, max_tokens)
+            content = res["content"]
+            chunk_size = 12
+            for i in range(0, len(content), chunk_size):
+                yield content[i:i+chunk_size]
+                await asyncio.sleep(0.02)
             return
 
         async with self.client.messages.stream(
@@ -105,16 +240,13 @@ class AnthropicGateway:
         doc_details = []
         
         for num, title, content in doc_matches:
-            # Clean summary sentence
             first_sentence = content.split(".")[0] + "."
             doc_details.append((num, title, first_sentence))
             citations.append(f"[Doc {num}]")
 
-        # Synthesize a grounded response based on document snippets found
         if doc_details:
             paragraphs = []
             
-            # Paragraph 1: Mention documents
             intro = "Based on the retrieved context, "
             points = []
             for num, title, snippet in doc_details:
@@ -122,7 +254,6 @@ class AnthropicGateway:
             intro += ", and ".join(points) + "."
             paragraphs.append(intro)
             
-            # Paragraph 2: Deduction/Summary
             summary = (
                 f"Specifically, this system leverages these components to satisfy the user request. "
                 f"Therefore, citing {', '.join(citations)}, we have grounded evidence to resolve the query successfully."
@@ -133,10 +264,8 @@ class AnthropicGateway:
         else:
             content_text = "I am AARE-X, but no context documents were supplied in the prompt. Please provide document context to ground the response."
 
-        # Simulate small delay for CPU inference
         await asyncio.sleep(0.4)
         
-        # Estimate mock tokens
         input_tok = int(len(user_prompt.split()) * 1.3)
         output_tok = int(len(content_text.split()) * 1.3)
         
@@ -149,6 +278,7 @@ class AnthropicGateway:
             "latency_ms": 400.0,
             "model": f"{self.model} (MOCK)"
         }
+
 class HTTPException(Exception):
     def __init__(self, status_code: int, detail: str):
         self.status_code = status_code

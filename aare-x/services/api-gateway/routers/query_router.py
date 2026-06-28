@@ -37,6 +37,27 @@ async def submit_query(
         span.set_attribute("query_id", str(query_id))
         span.set_attribute("user_id", token_data.user_id)
 
+        # Check Semantic Cache (cache-first: the cheapest rate limiter — a hit
+        # never touches the downstream pipeline or any paid API). Embed the real
+        # query via Gemini (768-d) so semantically-similar queries actually match.
+        try:
+            cache = request.app.state.cache
+            from shared.utils.embeddings import GeminiEmbedder
+            query_embedding = await GeminiEmbedder().embed(query_req.query_text)
+            cached_result = await cache.get_semantic_cache(query_embedding, threshold=0.95)
+
+            if cached_result:
+                span.set_attribute("cache_hit", True)
+                return {
+                    "query_id": str(query_id),
+                    "status": "success",
+                    "cached": True,
+                    "estimated_latency_ms": 15,
+                    "response": cached_result.get("response", "")
+                }
+        except Exception:
+            pass
+
         # Create record in PostgreSQL
         db_query = Query(
             id=query_id,

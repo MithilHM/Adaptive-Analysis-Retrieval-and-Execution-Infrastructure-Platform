@@ -9,5 +9,7 @@ pydantic
 numpy
 structlog
 orjson
-sqlalchemy
+sqlalchemy[asyncio]
 asyncpg
+redis
+prometheus-fastapi-instrumentator

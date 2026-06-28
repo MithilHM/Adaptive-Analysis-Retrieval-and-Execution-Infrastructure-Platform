@@ -1,9 +1,12 @@
 import time
 import uuid
 import os
+import asyncio
+import threading
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request, status
 from pydantic import BaseModel
+import orjson
 import structlog
 
 from shared.models.query_models import QueryIntent
@@ -26,6 +29,72 @@ classifier = None
 entity_extractor = None
 complexity_scorer = None
 
+# Background consumer state (query.submitted -> query.classified bridge)
+consumer_thread_handle = None
+consumer_active = True
+
+
+def build_intent(query_id: uuid.UUID, query_text: str) -> QueryIntent:
+    """Run classification + extraction + complexity scoring into a QueryIntent.
+    Shared by the HTTP endpoint and the Kafka consumer bridge."""
+    classified_type, confidence = classifier.classify_query_type(query_text)
+    extraction = entity_extractor.extract(query_text)
+    complexity = complexity_scorer.score(query_text, classified_type, len(extraction["entities"]))
+    return QueryIntent(
+        query_id=query_id,
+        original_text=query_text,
+        classified_type=classified_type,
+        complexity=complexity,
+        entities=extraction["entities"],
+        domains=extraction["domains"],
+        temporal_references=extraction["temporal_references"],
+    )
+
+
+def run_submitted_consumer(producer: SharedKafkaProducer):
+    """Bridge: consume 'query.submitted' from the gateway, classify, and publish
+    'query.classified' so the adaptive-planner can build a DAG. Runs in a thread."""
+    global consumer_active
+    from kafka import KafkaConsumer
+
+    servers = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+    logger.info("Starting background query.submitted consumer...", bootstrap_servers=servers)
+    try:
+        consumer = KafkaConsumer(
+            "query.submitted",
+            bootstrap_servers=servers,
+            value_deserializer=lambda v: orjson.loads(v),
+            group_id="query-intelligence-group",
+            auto_offset_reset="latest",
+        )
+    except Exception as e:
+        logger.error("Failed to connect query.submitted consumer", error=str(e))
+        return
+
+    while consumer_active:
+        try:
+            msg_pack = consumer.poll(timeout_ms=1000)
+            for _tp, messages in msg_pack.items():
+                for msg in messages:
+                    data = msg.value.get("data", msg.value)
+                    query_id = data.get("query_id")
+                    query_text = data.get("query_text", "")
+                    if not query_id or not query_text:
+                        continue
+                    try:
+                        intent = build_intent(uuid.UUID(str(query_id)), query_text)
+                        asyncio.run(producer.publish("query.classified", intent.model_dump(), key=str(query_id)))
+                        logger.info("Bridged query.submitted -> query.classified",
+                                    query_id=str(query_id), classified_type=intent.classified_type)
+                    except Exception as e:
+                        logger.error("Failed to classify submitted query", query_id=str(query_id), error=str(e))
+        except Exception as e:
+            logger.error("Error in query.submitted consumer loop", error=str(e))
+            time.sleep(2)
+
+    consumer.close()
+    logger.info("query.submitted consumer thread stopped clean.")
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global classifier, entity_extractor, complexity_scorer
@@ -45,13 +114,24 @@ async def lifespan(app: FastAPI):
     # Initialize Kafka Producer
     kafka_producer = SharedKafkaProducer()
     app.state.kafka_producer = kafka_producer
-    
+
     load_time = time.time() - start_time
     logger.info("Query Intelligence models loaded successfully.", load_time_seconds=round(load_time, 2))
-    
+
+    # Start the query.submitted -> query.classified bridge consumer
+    global consumer_thread_handle, consumer_active
+    consumer_active = True
+    consumer_thread_handle = threading.Thread(
+        target=run_submitted_consumer, args=(kafka_producer,), daemon=True
+    )
+    consumer_thread_handle.start()
+
     yield
-    
+
     # Shutdown
+    consumer_active = False
+    if consumer_thread_handle:
+        consumer_thread_handle.join(timeout=3)
     kafka_producer.close()
     logger.info("Query Intelligence service components shut down clean.")
 

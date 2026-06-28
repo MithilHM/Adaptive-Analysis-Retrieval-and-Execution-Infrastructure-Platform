@@ -4,9 +4,9 @@
 
 @layer base {
   body {
-    background-color: #F8F9FA;
-    color: #1F2937;
-    font-family: var(--font-inter), sans-serif;
+    background-color: #ffffff;
+    color: #202124;
+    font-family: var(--font-roboto), Roboto, Arial, sans-serif;
   }
 }
 

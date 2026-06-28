@@ -186,7 +186,8 @@ async def execute_citation_validation(req: CitationRequest):
 @app.get("/api/v1/health", status_code=status.HTTP_200_OK)
 def health_check():
     is_scorer_healthy = (confidence_scorer is not None)
-    is_detector_healthy = (contradiction_detector is not None and contradiction_detector.connected)
+    # Detector is ready even before its NLI model is lazily loaded on first use.
+    is_detector_healthy = (contradiction_detector is not None)
     is_validator_healthy = (citation_validator is not None)
     
     overall_status = "ok" if (is_scorer_healthy and is_validator_healthy) else "degraded"
