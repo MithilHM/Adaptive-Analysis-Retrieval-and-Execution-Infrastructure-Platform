@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { useStore } from '@/lib/store';
 import { checkHealth } from '@/lib/api';
-import { Activity, Layers, Cpu, PiggyBank, CpuIcon, GitCompare } from 'lucide-react';
+import { Activity, Layers, Cpu, PiggyBank, CpuIcon, GitCompare, FlaskConical } from 'lucide-react';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -59,7 +59,8 @@ function LayoutShell({ children }: LayoutShellProps) {
     { label: 'Workbench (Demo)', path: '/workbench', icon: Layers },
     { label: 'Technical Inspector', path: '/inspector', icon: Activity },
     { label: 'Architecture Walkthrough', path: '/walkthrough', icon: Cpu },
-    { label: 'Naive RAG vs. AARE-X', path: '/compare', icon: GitCompare }
+    { label: 'Naive RAG vs. AARE-X', path: '/compare', icon: GitCompare },
+    { label: 'RAG Lab', path: '/rag-lab', icon: FlaskConical }
   ];
 
   return (

@@ -15,6 +15,10 @@ node_modules/
 faiss_data/
 *.faiss
 
+# Generated benchmark artifacts
+RAG_BENCHMARK_REPORT.md
+RAG_BENCHMARK_REPORT.json
+
 # Local corpus documents — do not publish personal / copyrighted source files.
 # Keep the README and sample so the folder + format are documented.
 aare-x/data/corpus/*

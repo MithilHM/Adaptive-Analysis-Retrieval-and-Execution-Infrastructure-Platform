@@ -188,6 +188,26 @@ async def retrieve_inspect_side_by_side(body: Dict[str, Any]):
         }
     }
 
+@app.post("/rag/compare", response_model=Dict[str, Any])
+@app.post("/api/v1/rag/compare", response_model=Dict[str, Any])
+async def rag_compare(body: Dict[str, Any]):
+    """Run a query across multiple RAG architectures and score each with the
+    reference-free RAG triad (faithfulness / answer-relevance / context-relevance).
+
+    Body: {"query_text": str, "query_type"?: str, "top_k"?: int, "arms"?: [str]}
+    """
+    from rag.compare import run_comparison, ALL_ARMS
+    query_text = (body.get("query_text") or "").strip()
+    if not query_text:
+        raise HTTPException(status_code=400, detail="query_text is required")
+    return await run_comparison(
+        query_text=query_text,
+        retrievers={"bm25": bm25_retriever, "vector": vector_retriever, "graph": graph_retriever},
+        query_type=body.get("query_type", "RESEARCH"),
+        top_k=int(body.get("top_k", 5)),
+        arms=body.get("arms") or ALL_ARMS,
+    )
+
 @app.post("/ingest", response_model=Dict[str, Any])
 @app.post("/api/v1/ingest", response_model=Dict[str, Any])
 async def ingest_documents(body: Dict[str, Any] = None):

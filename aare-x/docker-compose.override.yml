@@ -15,6 +15,17 @@ services:
     # local Postgres. Services inside the network still use postgres:5432.
     image: pgvector/pgvector:pg16
 
+  opensearch:
+    # OpenSearch can take 60-90s to go green on a fresh volume; without a
+    # start_period the healthcheck window expires and any service gated on
+    # `opensearch: service_healthy` gets aborted. Give it room.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 120s
+
   neo4j:
     # The base healthcheck uses curl, which isn't in the neo4j:5-community image,
     # so it always reports "unhealthy" even though Neo4j is fine. Use cypher-shell.
