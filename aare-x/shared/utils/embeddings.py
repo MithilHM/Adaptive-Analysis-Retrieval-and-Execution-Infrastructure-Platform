@@ -16,11 +16,13 @@ Gemini; the fallback only keeps the service from crashing without a network/key.
 import os
 import io
 import json
+import time
 import asyncio
 import hashlib
 import re
 import threading
 import urllib.request
+import urllib.error
 from collections import OrderedDict
 from typing import List, Optional
 
@@ -34,6 +36,11 @@ EMBED_DIM: int = int(os.getenv("EMBEDDING_DIM", "768"))
 _GEMINI_EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
 _GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+# Client-side pacing so a burst of ingest embeddings doesn't trip the free-tier
+# rate limit (the cause of the 503/connection-drop fallbacks during ingestion).
+_EMBED_RPM = int(os.getenv("GEMINI_EMBED_RPM", "60"))
+_MAX_RETRIES = int(os.getenv("GEMINI_EMBED_MAX_RETRIES", "4"))
 
 
 def _looks_like_real_key(key: str) -> bool:
@@ -64,6 +71,10 @@ class GeminiEmbedder:
         self._memo: "OrderedDict[str, np.ndarray]" = OrderedDict()
         self._memo_max = 512
         self._memo_lock = threading.Lock()
+        # Process-wide pacing: minimum interval between API calls.
+        self._min_interval = 60.0 / max(1, _EMBED_RPM)
+        self._last_call = 0.0
+        self._pace_lock = threading.Lock()
         if self.mock:
             print(
                 f"GeminiEmbedder: no valid GEMINI_API_KEY -> deterministic local "
@@ -109,6 +120,38 @@ class GeminiEmbedder:
         return vec / norm if norm else vec
 
     # ---- gemini calls ----------------------------------------------------
+    def _pace(self) -> None:
+        """Block until at least _min_interval has elapsed since the last API call."""
+        with self._pace_lock:
+            wait = self._min_interval - (time.monotonic() - self._last_call)
+            if wait > 0:
+                time.sleep(wait)
+            self._last_call = time.monotonic()
+
+    def _post_json(self, url: str, payload: dict, timeout: int) -> Optional[dict]:
+        """POST with pacing + exponential-backoff retry on transient errors
+        (429 rate limit, 5xx, connection drops). Returns None if all retries fail."""
+        body = json.dumps(payload).encode("utf-8")
+        for attempt in range(_MAX_RETRIES):
+            self._pace()
+            try:
+                req = urllib.request.Request(
+                    url, data=body, headers={"Content-Type": "application/json"}, method="POST"
+                )
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                transient = e.code in (429, 500, 502, 503, 504)
+                if not transient or attempt == _MAX_RETRIES - 1:
+                    print(f"GeminiEmbedder HTTP {e.code} (attempt {attempt + 1}); giving up -> fallback.")
+                    return None
+            except Exception as e:
+                if attempt == _MAX_RETRIES - 1:
+                    print(f"GeminiEmbedder request failed ({e}); giving up -> fallback.")
+                    return None
+            time.sleep(min(8.0, 0.5 * (2 ** attempt)))  # backoff: 0.5,1,2,4s
+        return None
+
     def _embed_one_sync(self, text: str) -> np.ndarray:
         if self.mock:
             return self._fallback_vec(text)
@@ -118,15 +161,8 @@ class GeminiEmbedder:
             "content": {"parts": [{"text": text[:8000]}]},
             "outputDimensionality": self.dim,
         }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        values = data.get("embedding", {}).get("values", [])
+        data = self._post_json(url, payload, timeout=30)
+        values = (data or {}).get("embedding", {}).get("values", [])
         if not values:
             return self._fallback_vec(text)
         return np.asarray(values, dtype=np.float32)
@@ -145,16 +181,9 @@ class GeminiEmbedder:
                 for t in texts
             ]
         }
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = self._post_json(url, payload, timeout=60)
         out = []
-        embeddings = data.get("embeddings", [])
+        embeddings = (data or {}).get("embeddings", [])
         for i, t in enumerate(texts):
             vals = embeddings[i].get("values", []) if i < len(embeddings) else []
             out.append(np.asarray(vals, dtype=np.float32) if vals else self._fallback_vec(t))

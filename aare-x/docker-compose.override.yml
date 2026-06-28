@@ -62,6 +62,13 @@ services:
       - CACHE_REDIS_URL=${CACHE_REDIS_URL:-}
 
   retrieval-service:
+    # Wait until the search backends are HEALTHY, not merely started — otherwise
+    # retrieval connects too early, fails, and silently pins BM25/graph to mock mode.
+    depends_on:
+      opensearch:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
     environment:
       - REDIS_URL=redis://redis:6379/0
       - CACHE_REDIS_URL=${CACHE_REDIS_URL:-}

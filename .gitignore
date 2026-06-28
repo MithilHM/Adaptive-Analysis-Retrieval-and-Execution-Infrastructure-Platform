@@ -15,3 +15,9 @@ node_modules/
 faiss_data/
 *.faiss
 
+# Local corpus documents — do not publish personal / copyrighted source files.
+# Keep the README and sample so the folder + format are documented.
+aare-x/data/corpus/*
+!aare-x/data/corpus/README.md
+!aare-x/data/corpus/sample-aare-x-overview.md
+

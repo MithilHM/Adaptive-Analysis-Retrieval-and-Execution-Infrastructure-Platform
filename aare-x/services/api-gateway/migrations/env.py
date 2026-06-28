@@ -8,7 +8,10 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 
-# Add shared and parent directory to sys.path so we can import modules
+# Add shared and parent directories to sys.path so we can import modules.
+# In the container `shared` lives at /app/shared (env.py is /app/migrations/env.py),
+# so '..' (=/app) must be on the path; on the host the repo root is '../../../'.
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../../')))
 
@@ -22,8 +25,15 @@ if config.config_file_name is not None:
 # Set target metadata if we have models
 target_metadata = None
 
+from shared.db.connection import normalize_db_url
+
 def get_url():
-    return os.getenv("DATABASE_URL", "postgresql+asyncpg://aarex:aarex_password@postgres:5432/aarex")
+    url, _ = normalize_db_url(os.getenv("DATABASE_URL", "postgresql+asyncpg://aarex:aarex_password@postgres:5432/aarex"))
+    return url
+
+def get_connect_args():
+    _, connect_args = normalize_db_url(os.getenv("DATABASE_URL", "postgresql+asyncpg://aarex:aarex_password@postgres:5432/aarex"))
+    return connect_args
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
@@ -51,6 +61,7 @@ async def run_async_migrations() -> None:
     connectable = create_async_engine(
         get_url(),
         poolclass=pool.NullPool,
+        connect_args=get_connect_args(),
     )
 
     async with connectable.connect() as connection:
