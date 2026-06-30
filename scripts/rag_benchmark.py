@@ -15,7 +15,7 @@ Pipeline (RAGAS-style, no manual labelling needed):
 
 Stdlib-only (urllib) + pypdf. Run with the stack up:
     python scripts/rag_benchmark.py --n 12 --top-k 5
-Env: GEMINI_API_KEY (read from process env or aare-x/.env), RETRIEVAL_URL (default localhost:8003).
+Env: GEMINI_API_KEY (read from process env or .env), RETRIEVAL_URL (default localhost:8003).
 """
 import os
 import re
@@ -185,7 +185,7 @@ def main():
     args = ap.parse_args()
 
     if not GEMINI_KEY:
-        print("ERROR: GEMINI_API_KEY not found (env or aare-x/.env). It's required for golden-set + correctness.")
+        print("ERROR: GEMINI_API_KEY not found (env or .env). It's required for golden-set + correctness.")
         sys.exit(1)
 
     print(f"[1/3] Building synthetic golden set from {CORPUS_DIR} (target {args.n}) ...")

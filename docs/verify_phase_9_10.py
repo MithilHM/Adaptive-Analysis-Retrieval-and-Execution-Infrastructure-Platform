@@ -25,7 +25,7 @@ import yaml
 import time
 
 sys.path.append(os.path.abspath('aare-x'))
-sys.path.append(os.path.abspath('aare-x/services/execution-runtime'))
+sys.path.append(os.path.abspath('services/execution-runtime'))
 
 print("--- 1. Testing imports from execution-runtime ---")
 try:
@@ -198,7 +198,7 @@ async def run_async_tests():
 def run_sync_tests():
     print("\n--- 5. Validating Phase 10 Observability Configs ---")
     # 1. Check prometheus.yml
-    p_path = "aare-x/infra/monitoring/prometheus.yml"
+    p_path = "infra/monitoring/prometheus.yml"
     assert os.path.exists(p_path)
     with open(p_path, "r") as f:
         p_cfg = yaml.safe_load(f)
@@ -208,7 +208,7 @@ def run_sync_tests():
     print("  prometheus.yml verified successfully!")
 
     # 2. Check prometheus_rules.yml
-    r_path = "aare-x/infra/monitoring/prometheus_rules.yml"
+    r_path = "infra/monitoring/prometheus_rules.yml"
     assert os.path.exists(r_path)
     with open(r_path, "r") as f:
         r_cfg = yaml.safe_load(f)
@@ -216,14 +216,14 @@ def run_sync_tests():
     print("  prometheus_rules.yml verified successfully!")
 
     # 3. Check Grafana provisioning
-    ds_path = "aare-x/infra/monitoring/grafana_provisioning/datasources/prometheus.yml"
+    ds_path = "infra/monitoring/grafana_provisioning/datasources/prometheus.yml"
     assert os.path.exists(ds_path)
     with open(ds_path, "r") as f:
         ds_cfg = yaml.safe_load(f)
     assert ds_cfg["datasources"][0]["url"] == "http://prometheus:9090"
     print("  Datasource provisioning verified successfully!")
 
-    db_prov_path = "aare-x/infra/monitoring/grafana_provisioning/dashboards/dashboards.yml"
+    db_prov_path = "infra/monitoring/grafana_provisioning/dashboards/dashboards.yml"
     assert os.path.exists(db_prov_path)
     with open(db_prov_path, "r") as f:
         db_prov_cfg = yaml.safe_load(f)
@@ -232,7 +232,7 @@ def run_sync_tests():
 
     # 4. Check JSON dashboards
     for dname in ["runtime_analytics.json", "retrieval_quality.json", "cost_monitoring.json"]:
-        dpath = f"aare-x/infra/monitoring/dashboards/{dname}"
+        dpath = f"infra/monitoring/dashboards/{dname}"
         assert os.path.exists(dpath)
         with open(dpath, "r") as f:
             d_cfg = json.load(f)

@@ -21,7 +21,7 @@ RAG_BENCHMARK_REPORT.json
 
 # Local corpus documents — do not publish personal / copyrighted source files.
 # Keep the README and sample so the folder + format are documented.
-aare-x/data/corpus/*
-!aare-x/data/corpus/README.md
-!aare-x/data/corpus/sample-aare-x-overview.md
+data/corpus/*
+!data/corpus/README.md
+!data/corpus/sample-aare-x-overview.md
 

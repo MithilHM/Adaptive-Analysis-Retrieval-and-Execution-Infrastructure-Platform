@@ -54,7 +54,7 @@ try:
     # Set DEV_MODE env so that telemetry doesn't fail if jaeger is down
     os.environ["DEV_MODE"] = "true"
     
-    sys.path.append(os.path.abspath('aare-x/services/query-intelligence'))
+    sys.path.append(os.path.abspath('services/query-intelligence'))
     
     from classifiers.query_classifier import QueryClassifier
     from classifiers.complexity_scorer import QueryComplexityScorer

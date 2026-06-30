@@ -7,8 +7,8 @@ from datetime import datetime
 
 # Add 'aare-x' directory to python path
 sys.path.append(os.path.abspath('aare-x'))
-sys.path.append(os.path.abspath('aare-x/services/adaptive-planner'))
-sys.path.append(os.path.abspath('aare-x/services/retrieval'))
+sys.path.append(os.path.abspath('services/adaptive-planner'))
+sys.path.append(os.path.abspath('services/retrieval'))
 
 # Set DEV_MODE so OTel telemetry doesn't fail
 os.environ["DEV_MODE"] = "true"

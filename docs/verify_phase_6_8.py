@@ -6,10 +6,10 @@ from datetime import datetime
 
 # Add paths to sys.path
 sys.path.append(os.path.abspath('aare-x'))
-sys.path.append(os.path.abspath('aare-x/services/ranking-fusion'))
-sys.path.append(os.path.abspath('aare-x/services/verification'))
-sys.path.append(os.path.abspath('aare-x/services/context-optimizer'))
-sys.path.append(os.path.abspath('aare-x/services/llm-gateway'))
+sys.path.append(os.path.abspath('services/ranking-fusion'))
+sys.path.append(os.path.abspath('services/verification'))
+sys.path.append(os.path.abspath('services/context-optimizer'))
+sys.path.append(os.path.abspath('services/llm-gateway'))
 
 # Set DEV_MODE so OTel telemetry doesn't fail
 os.environ["DEV_MODE"] = "true"
