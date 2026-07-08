@@ -25,3 +25,11 @@ data/corpus/*
 !data/corpus/README.md
 !data/corpus/sample-aare-x-overview.md
 
+unit 1/
+unit 2/
+unit 3/
+unit 4/
+unit 5/
+unit 6/
+
+compose-output.log
