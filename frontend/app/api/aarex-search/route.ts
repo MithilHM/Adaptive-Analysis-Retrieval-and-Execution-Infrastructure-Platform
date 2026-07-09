@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server';
 
 // Server-side base URLs for the real AARE-X backend. When the frontend runs via
 // `npm run dev` on the host these point at the published container ports.
-const RETRIEVAL_URL = process.env.RETRIEVAL_URL || 'http://localhost:8003';
-const LLM_GATEWAY_URL = process.env.LLM_GATEWAY_URL || 'http://localhost:8007';
+const RETRIEVAL_URL = process.env.RETRIEVAL_URL || 'http://retrieval-service:8003';
+const LLM_GATEWAY_URL = process.env.LLM_GATEWAY_URL || 'http://llm-gateway:8007';
 
 interface BackendDoc {
   doc_id: string;
@@ -131,6 +131,21 @@ export async function POST(request: Request) {
   const graphLatency = Math.round(results.GRAPH?.latency_ms || 0);
   const pipelineLatency = bm25Latency + vectorLatency + graphLatency + Math.round(llmLatency);
 
+  const citationsMap: Record<string, string> = {};
+  
+  const populateCitations = (docs: BackendDoc[]) => {
+    docs.forEach((d, i) => {
+      const title = d.metadata?.title || d.metadata?.source || `Document ${i + 1}`;
+      citationsMap[`Doc-${i + 1}`] = title;
+      citationsMap[`Doc ${i + 1}`] = title;
+    });
+  };
+
+  populateCitations(fusedDocs);
+  populateCitations(vectorDocs);
+  populateCitations(bm25Docs);
+  populateCitations(graphDocs);
+
   const payload = {
     bm25Score,
     vectorScore,
@@ -154,6 +169,7 @@ export async function POST(request: Request) {
     vectorResponse: summarizeDocs('Dense Vector Search Results', vectorDocs, 'No semantic matches indexed yet.'),
     graphResponse: summarizeDocs('Knowledge Graph Traversals', graphDocs, 'No entity relationships indexed yet.'),
     keywordResponse: summarizeDocs('BM25 Keyword Matches', bm25Docs, 'No keyword matches indexed yet.'),
+    citationsMap,
     _source: 'aare-x',
   };
 

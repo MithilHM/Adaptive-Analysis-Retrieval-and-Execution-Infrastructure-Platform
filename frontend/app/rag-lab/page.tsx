@@ -24,6 +24,13 @@ interface ArmResult {
   citations: string[];
   extra: Record<string, any>;
   metrics: ArmMetrics;
+  contexts?: {
+    doc_id: string;
+    content: string;
+    title: string;
+    source: string;
+    score: number;
+  }[];
 }
 interface CompareResponse {
   query_text: string;
@@ -70,8 +77,101 @@ function MetricBar({ label, value }: { label: string; value?: number | null }) {
   );
 }
 
+// ---------- Lightweight rich text renderer with citation tooltips ----------
+function renderInline(text: string, keyBase: string, citationsMap?: Record<string, string>): React.ReactNode[] {
+  const parts: React.ReactNode[] = [];
+  const regex = /(\*\*[^*]+\*\*)|(\[(?:Citation:\s*)?[A-Za-z0-9\-_ .]+\])/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let i = 0;
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith('**')) {
+      parts.push(
+        <strong key={`${keyBase}-b-${i}`} className="font-medium text-[#202124]">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else {
+      const cleanToken = token.replace(/[\[\]]/g, '').trim();
+      const citationKey = cleanToken.replace(/^Citation:\s*/i, '').trim();
+      const docTitle = (citationsMap && citationsMap[citationKey]) || 'Reference Document';
+      parts.push(
+        <span
+          key={`${keyBase}-c-${i}`}
+          className="relative group inline-flex items-center rounded-md bg-[#e8f0fe] text-[#1a73e8] text-[10px] font-medium px-1.5 py-0.5 mx-0.5 border border-[#d2e3fc] cursor-help"
+        >
+          {cleanToken}
+          <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block z-50 w-64 bg-slate-900 text-white text-[11.5px] rounded-lg p-2.5 shadow-xl border border-slate-700 leading-normal text-left font-normal normal-case">
+            <span className="font-semibold border-b border-slate-700 pb-1 mb-1 text-blue-400 flex items-center gap-1">
+              <FileText className="w-3.5 h-3.5 shrink-0" /> Grounded Source
+            </span>
+            <span className="text-white font-medium block break-words max-h-12 overflow-y-auto mb-0.5">{docTitle}</span>
+            <span className="text-[9px] text-slate-400 block mt-1">AARE-X Authentic Reference</span>
+            <span className="absolute top-full left-1/2 -translate-x-1/2 border-[6px] border-transparent border-t-slate-900" />
+          </span>
+        </span>
+      );
+    }
+    lastIndex = regex.lastIndex;
+    i++;
+  }
+  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
+  return parts;
+}
+
+function RichText({ text, citationsMap }: { text: string; citationsMap?: Record<string, string> }) {
+  const lines = text.split('\n');
+  return (
+    <div className="flex flex-col gap-1.5">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={idx} className="h-1" />;
+        if (trimmed.startsWith('### ')) {
+          return (
+            <div key={idx} className="text-[15px] font-normal text-[#1a0dab] mt-1">
+              {trimmed.slice(4)}
+            </div>
+          );
+        }
+        const isBullet = /^[-*]\s/.test(trimmed);
+        const numbered = trimmed.match(/^(\d+)\.\s(.*)/);
+        if (isBullet) {
+          return (
+            <div key={idx} className="flex gap-2 pl-1">
+              <span className="text-[#1a73e8] mt-[3px] text-[8px]">●</span>
+              <span className="flex-1">{renderInline(trimmed.replace(/^[-*]\s/, ''), `l-${idx}`, citationsMap)}</span>
+            </div>
+          );
+        }
+        if (numbered) {
+          return (
+            <div key={idx} className="flex gap-2">
+              <span className="text-[#1a73e8] font-medium text-[11px]">{numbered[1]}.</span>
+              <span className="flex-1">{renderInline(numbered[2], `l-${idx}`, citationsMap)}</span>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderInline(line, `l-${idx}`, citationsMap)}</p>;
+      })}
+    </div>
+  );
+}
+
 function ArmCard({ res, isWinner }: { res: ArmResult; isWinner: boolean }) {
   const m = res.metrics || {};
+  const citationsMap: Record<string, string> = {};
+  if (res.contexts) {
+    res.contexts.forEach((c, idx) => {
+      const title = c.title || c.source || `Document ${idx + 1}`;
+      citationsMap[`Doc-${idx + 1}`] = title;
+      citationsMap[`Doc ${idx + 1}`] = title;
+    });
+  }
+
   return (
     <div
       className={`flex flex-col gap-3 rounded-2xl border p-4 bg-white ${
@@ -128,7 +228,11 @@ function ArmCard({ res, isWinner }: { res: ArmResult; isWinner: boolean }) {
 
           {/* answer */}
           <div className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto border-t border-slate-100 pt-2">
-            {res.answer || <span className="text-slate-400 italic">no answer produced</span>}
+            {res.answer ? (
+              <RichText text={res.answer} citationsMap={citationsMap} />
+            ) : (
+              <span className="text-slate-400 italic">no answer produced</span>
+            )}
           </div>
         </>
       )}

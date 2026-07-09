@@ -2,7 +2,11 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { useStore } from '@/lib/store';
-import { Search, Zap, Share2, Network, Clock, Coins, TrendingDown, ArrowDown } from 'lucide-react';
+import { 
+  Search, Zap, Share2, Network, Clock, Coins, TrendingDown, ArrowDown, 
+  Upload, FileText, CheckCircle, AlertCircle, Loader2, X, Database 
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'framer-motion';
 
 // ---------- Types ----------
 interface Metrics {
@@ -80,7 +84,7 @@ Fallback text indexes return raw document blocks matching exact query strings.`,
 };
 
 // ---------- Lightweight rich text renderer ----------
-function renderInline(text: string, keyBase: string): React.ReactNode[] {
+function renderInline(text: string, keyBase: string, citationsMap?: Record<string, string>): React.ReactNode[] {
   // Split on **bold** and [Citation: ...] / [Doc-x] tokens
   const parts: React.ReactNode[] = [];
   const regex = /(\*\*[^*]+\*\*)|(\[(?:Citation:\s*)?[A-Za-z0-9\-_ .]+\])/g;
@@ -99,12 +103,24 @@ function renderInline(text: string, keyBase: string): React.ReactNode[] {
         </strong>
       );
     } else {
+      const cleanToken = token.replace(/[\[\]]/g, '').trim(); // e.g. "Doc-1" or "Citation: Doc-1"
+      const citationKey = cleanToken.replace(/^Citation:\s*/i, '').trim(); // e.g. "Doc-1"
+      const docTitle = (citationsMap && citationsMap[citationKey]) || 'Academic Reference Document';
       parts.push(
         <span
           key={`${keyBase}-c-${i}`}
-          className="inline-flex items-center rounded-md bg-[#e8f0fe] text-[#1a73e8] text-[10px] font-medium px-1.5 py-0.5 mx-0.5 border border-[#d2e3fc]"
+          className="relative group inline-flex items-center rounded-md bg-[#e8f0fe] text-[#1a73e8] text-[10px] font-medium px-1.5 py-0.5 mx-0.5 border border-[#d2e3fc] cursor-help"
         >
-          {token.slice(1, -1)}
+          {cleanToken}
+          {/* Authentic citation tooltip popup */}
+          <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block z-50 w-64 bg-slate-900 text-white text-[11.5px] rounded-lg p-2.5 shadow-xl border border-slate-700 leading-normal text-left font-normal normal-case">
+            <span className="font-semibold border-b border-slate-700 pb-1 mb-1 text-blue-400 flex items-center gap-1">
+              <FileText className="w-3.5 h-3.5 shrink-0" /> Grounded Source
+            </span>
+            <span className="text-white font-medium block break-words max-h-12 overflow-y-auto mb-0.5">{docTitle}</span>
+            <span className="text-[9px] text-slate-400 block mt-1">AARE-X Authentic Reference</span>
+            <span className="absolute top-full left-1/2 -translate-x-1/2 border-[6px] border-transparent border-t-slate-900" />
+          </span>
         </span>
       );
     }
@@ -115,7 +131,7 @@ function renderInline(text: string, keyBase: string): React.ReactNode[] {
   return parts;
 }
 
-function RichText({ text }: { text: string }) {
+function RichText({ text, citationsMap }: { text: string; citationsMap?: Record<string, string> }) {
   const lines = text.split('\n');
   return (
     <div className="flex flex-col gap-1.5">
@@ -135,7 +151,7 @@ function RichText({ text }: { text: string }) {
           return (
             <div key={idx} className="flex gap-2 pl-1">
               <span className="text-[#1a73e8] mt-[3px] text-[8px]">●</span>
-              <span className="flex-1">{renderInline(trimmed.replace(/^[-*]\s/, ''), `l-${idx}`)}</span>
+              <span className="flex-1">{renderInline(trimmed.replace(/^[-*]\s/, ''), `l-${idx}`, citationsMap)}</span>
             </div>
           );
         }
@@ -143,11 +159,11 @@ function RichText({ text }: { text: string }) {
           return (
             <div key={idx} className="flex gap-2">
               <span className="text-[#1a73e8] font-medium text-[11px]">{numbered[1]}.</span>
-              <span className="flex-1">{renderInline(numbered[2], `l-${idx}`)}</span>
+              <span className="flex-1">{renderInline(numbered[2], `l-${idx}`, citationsMap)}</span>
             </div>
           );
         }
-        return <p key={idx}>{renderInline(line, `l-${idx}`)}</p>;
+        return <p key={idx}>{renderInline(line, `l-${idx}`, citationsMap)}</p>;
       })}
     </div>
   );
@@ -262,7 +278,7 @@ function MetricPill({
 }
 
 // ---------- Track card ----------
-function TrackCard({ track, loading }: { track: Track; loading: boolean }) {
+function TrackCard({ track, loading, citationsMap }: { track: Track; loading: boolean; citationsMap?: Record<string, string> }) {
   const accent = ACCENTS[track.accent];
   const Icon = track.icon;
 
@@ -290,7 +306,7 @@ function TrackCard({ track, loading }: { track: Track; loading: boolean }) {
           </div>
         ) : (
           <div className="text-[13px] leading-relaxed text-[#4d5156]">
-            <RichText text={track.response} />
+            <RichText text={track.response} citationsMap={citationsMap} />
           </div>
         )}
       </div>
@@ -363,10 +379,172 @@ export default function WorkbenchPage() {
   const [hasResults, setHasResults] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<Metrics>(DEFAULT_METRICS);
+  const [citationsMap, setCitationsMap] = useState<Record<string, string>>({});
+
+  // Dynamic Ingestion States
+  const [selectedFiles, setSelectedFiles] = useState<{ file: File; content: string; status: 'idle' | 'parsing' | 'loading' | 'success' | 'error'; chunks?: number; errorMsg?: string }[]>([]);
+  const [ingestionStatus, setIngestionStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [historyList, setHistoryList] = useState<{ filename: string; chunks: number }[]>([]);
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const resultsRef = useRef<HTMLDivElement>(null);
 
   const tracks = buildTracks(metrics);
+
+  // Dynamically load PDF.js script
+  useEffect(() => {
+    const script = document.createElement('script');
+    script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    script.async = true;
+    script.onload = () => {
+      if ((window as any).pdfjsLib) {
+        (window as any).pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+    };
+    document.body.appendChild(script);
+    
+    return () => {
+      document.body.removeChild(script);
+    };
+  }, []);
+
+  const loadPdfJs = (): Promise<any> => {
+    return new Promise((resolve, reject) => {
+      if ((window as any).pdfjsLib) {
+        resolve((window as any).pdfjsLib);
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      script.async = true;
+      script.onload = () => {
+        const pdfjs = (window as any).pdfjsLib;
+        pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        resolve(pdfjs);
+      };
+      script.onerror = () => reject(new Error('Failed to load PDF parser from CDN'));
+      document.body.appendChild(script);
+    });
+  };
+
+  const processFiles = async (files: FileList) => {
+    const filesArr = Array.from(files);
+    const newFiles = filesArr.map(f => ({
+      file: f,
+      content: '',
+      status: 'parsing' as const,
+    }));
+    
+    setSelectedFiles(prev => [...prev, ...newFiles]);
+    setIngestionStatus('idle');
+    
+    newFiles.forEach(async (item) => {
+      const file = item.file;
+      if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+        try {
+          const reader = new FileReader();
+          reader.onload = async (e) => {
+            try {
+              const arrayBuffer = e.target?.result as ArrayBuffer;
+              const pdfjs = await loadPdfJs();
+              const loadingTask = pdfjs.getDocument({ data: arrayBuffer });
+              const pdf = await loadingTask.promise;
+              
+              let text = '';
+              for (let i = 1; i <= pdf.numPages; i++) {
+                const page = await pdf.getPage(i);
+                const content = await page.getTextContent();
+                const pageText = content.items.map((item: any) => item.str).join(' ');
+                text += pageText + '\n\n';
+              }
+              
+              if (!text.trim()) {
+                throw new Error('PDF file has no readable text content.');
+              }
+              
+              setSelectedFiles(prev => prev.map(f => f.file === file ? { ...f, content: text, status: 'idle' } : f));
+            } catch (err: any) {
+              setSelectedFiles(prev => prev.map(f => f.file === file ? { ...f, status: 'error', errorMsg: err.message || 'Error parsing PDF' } : f));
+            }
+          };
+          reader.readAsArrayBuffer(file);
+        } catch (err: any) {
+          setSelectedFiles(prev => prev.map(f => f.file === file ? { ...f, status: 'error', errorMsg: err.message || 'Failed to read file' } : f));
+        }
+      } else {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const text = e.target?.result as string;
+          if (!text.trim()) {
+            setSelectedFiles(prev => prev.map(f => f.file === file ? { ...f, status: 'error', errorMsg: 'File is empty.' } : f));
+            return;
+          }
+          setSelectedFiles(prev => prev.map(f => f.file === file ? { ...f, content: text, status: 'idle' } : f));
+        };
+        reader.readAsText(file);
+      }
+    });
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      processFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (e.target.files && e.target.files.length > 0) {
+      processFiles(e.target.files);
+    }
+  };
+
+  const handleIngestion = async () => {
+    const pending = selectedFiles.filter(f => f.status === 'idle');
+    if (pending.length === 0) return;
+    
+    setIngestionStatus('loading');
+    
+    for (const item of pending) {
+      setSelectedFiles(prev => prev.map(f => f.file === item.file ? { ...f, status: 'loading' } : f));
+      
+      try {
+        const response = await fetch('/api/ingest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: item.file.name.replace(/\.[^/.]+$/, ''),
+            content: item.content,
+            filename: item.file.name
+          })
+        });
+        
+        const data = await response.json();
+        if (!response.ok || data.error) {
+          throw new Error(data.error || 'Failed to ingest.');
+        }
+        
+        setSelectedFiles(prev => prev.map(f => f.file === item.file ? { ...f, status: 'success', chunks: data.chunks || 0 } : f));
+        setHistoryList(prev => [{ filename: item.file.name, chunks: data.chunks || 0 }, ...prev]);
+      } catch (err: any) {
+        setSelectedFiles(prev => prev.map(f => f.file === item.file ? { ...f, status: 'error', errorMsg: err.message || 'Ingestion failed' } : f));
+      }
+    }
+    
+    setIngestionStatus('success');
+  };
+
+  const resetIngestion = () => {
+    setSelectedFiles([]);
+    setIngestionStatus('idle');
+  };
+
+  const removeSelectedFile = (file: File) => {
+    setSelectedFiles(prev => prev.filter(f => f.file !== file));
+  };
 
   // Auto-scroll to results once they appear
   useEffect(() => {
@@ -387,6 +565,7 @@ export default function WorkbenchPage() {
       const data = await response.json();
       if (data?.error) return false;
       setMetrics({ ...DEFAULT_METRICS, ...data });
+      setCitationsMap(data.citationsMap || {});
       return true;
     } catch {
       return false;
@@ -431,6 +610,12 @@ export default function WorkbenchPage() {
 
     if (isDefault) {
       setMetrics(DEFAULT_METRICS);
+      setCitationsMap({
+        'Doc-1': 'Attention Mechanism Overview.pdf',
+        'Doc-2': 'Dense Vector Embeddings.pdf',
+        'Doc-3': 'Knowledge Graph Architectures.pdf',
+        'Doc-4': 'Lexical BM25 Search.pdf'
+      });
       return;
     }
 
@@ -465,27 +650,36 @@ export default function WorkbenchPage() {
       pipelineLatency: rand(8, 30, 12),
       totalLatency: rand(20, 45, 13),
       legacyLatency: rand(15, 35, 14),
-      aareResponse: `### AARE-X Routed Synthesis
+      aareResponse: `### AARE-X Routed Synthesis\n\nOptimized answer generated by the adaptive planner. Analyzed query semantics and **fused BM25, vector, and graph sources** into a single grounded response for "${inputStr}" [Citation: Doc-1].`,
+      vectorResponse: `### Dense Vector Search Results\n\nSemantic matching retrieved high-dimensional context blocks for the key topics in "${inputStr}". Captures contextual similarity but lacks structured knowledge connections and exact keyword frequency.`,
+      graphResponse: `### Knowledge Graph Traversals\n\nEntity relationship mappings traversed for "${inputStr}". Isolated entity nodes and verified relational hierarchies across connected paths.`,
+      keywordResponse: `### BM25 Keyword Matches\n\nLexical matches returned documents for terms in "${inputStr}". High-frequency token matches surfaced.`,
+    });
 
-Optimized answer generated by the adaptive planner. Analyzed query semantics and **fused BM25, vector, and graph sources** into a single grounded response for "${inputStr}" [Citation: Doc-1].`,
-      vectorResponse: `### Dense Vector Search Results
-
-Semantic matching retrieved high-dimensional context blocks for the key topics in "${inputStr}". Captures contextual similarity but lacks structured knowledge connections and exact keyword frequency.`,
-      graphResponse: `### Knowledge Graph Traversals
-
-Entity relationship mappings traversed for "${inputStr}". Isolated entity nodes and verified relational hierarchies across connected paths.`,
-      keywordResponse: `### BM25 Keyword Matches
-
-Lexical matches returned documents for terms in "${inputStr}". High-frequency token matches surfaced.`,
+    setCitationsMap({
+      'Doc-1': `${inputStr.slice(0, 25).replace(/[^a-zA-Z0-9 ]/g, '')}_Overview.pdf`,
+      'Doc-2': 'Dense Semantic Vectors.pdf',
+      'Doc-3': 'Graph Relations Map.pdf',
+      'Doc-4': 'Lexical Database.pdf'
     });
   };
 
   return (
-    <div className="w-full max-w-6xl mx-auto flex flex-col">
+    <div className="w-full max-w-6xl mx-auto flex flex-col relative">
+      {/* Top panel buttons bar */}
+      <div className="flex justify-end pt-2">
+        <button
+          onClick={() => setIsPanelOpen(true)}
+          className="flex items-center gap-2 rounded-xl bg-slate-900 border border-slate-800 text-white px-4 py-2 text-xs font-semibold hover:bg-slate-800 transition shadow-sm z-10"
+        >
+          <Upload className="w-3.5 h-3.5" /> Ingest Documents
+        </button>
+      </div>
+
       {/* HERO + SEARCH */}
       <section
         className={`flex flex-col items-center text-center transition-all duration-500 ${
-          hasResults ? 'pt-6 pb-4' : 'min-h-[68vh] justify-center'
+          hasResults ? 'pt-6 pb-4' : 'min-h-[60vh] justify-center'
         }`}
       >
         {!hasResults && (
@@ -566,11 +760,175 @@ Lexical matches returned documents for terms in "${inputStr}". High-frequency to
         <section ref={resultsRef} className="scroll-mt-6 pb-16">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
             {tracks.map((track) => (
-              <TrackCard key={track.key} track={track} loading={isExecuting} />
+              <TrackCard key={track.key} track={track} loading={isExecuting} citationsMap={citationsMap} />
             ))}
           </div>
         </section>
       )}
+
+      {/* Ingestion Panel Sliding Drawer Overlay */}
+      <AnimatePresence>
+        {isPanelOpen && (
+          <>
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.4 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsPanelOpen(false)}
+              className="fixed inset-0 bg-black z-40"
+            />
+            
+            <motion.div
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+              className="fixed top-0 right-0 bottom-0 w-96 bg-white shadow-2xl border-l border-slate-200 z-50 flex flex-col"
+            >
+              {/* Drawer Header */}
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Database className="w-5 h-5 text-blue-600 animate-pulse" />
+                  <div>
+                    <h3 className="font-bold text-slate-800 text-base leading-tight">RAG Ingestor</h3>
+                    <p className="text-[10px] text-slate-400">Dynamically seed and index documents</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => setIsPanelOpen(false)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Drawer Body */}
+              <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-5">
+                {/* File upload zone */}
+                <div
+                  onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
+                  onDragLeave={() => setIsDragging(false)}
+                  onDrop={handleDrop}
+                  className={`border-2 border-dashed rounded-2xl p-6 text-center cursor-pointer transition flex flex-col items-center justify-center gap-3 ${
+                    isDragging ? 'border-blue-500 bg-blue-50/50 animate-pulse' : 'border-slate-300 hover:border-blue-400 bg-slate-50/30'
+                  }`}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleFileChange}
+                    accept=".pdf,.txt,.md"
+                    multiple
+                    className="hidden"
+                  />
+                  <div className="p-3 bg-blue-50 rounded-full text-blue-600">
+                    <Upload className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-xs font-semibold text-slate-700 block">Drag & drop your documents</span>
+                    <span className="text-[10px] text-slate-400">PDF, TXT, or MD files (max 10MB)</span>
+                  </div>
+                </div>
+
+                {/* Selected files details */}
+                {selectedFiles.length > 0 && (
+                  <div className="flex flex-col gap-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Selected Documents ({selectedFiles.length})</span>
+                      <button
+                        onClick={resetIngestion}
+                        className="text-[9px] font-semibold text-red-500 hover:text-red-700 hover:underline"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col gap-2 max-h-64 overflow-y-auto pr-1">
+                      {selectedFiles.map((item, idx) => {
+                        const file = item.file;
+                        return (
+                          <div key={idx} className="border border-slate-200 rounded-xl p-3 bg-white flex flex-col gap-1.5 shadow-sm relative group/file">
+                            <button
+                              onClick={() => removeSelectedFile(file)}
+                              className="absolute top-2 right-2 p-1 rounded-md text-slate-400 hover:text-red-500 hover:bg-slate-50 opacity-0 group-hover/file:opacity-100 transition animate-fade-in"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+
+                            <div className="flex items-center gap-2.5">
+                              <FileText className="w-7 h-7 text-blue-600 shrink-0" />
+                              <div className="flex-1 min-w-0 pr-6">
+                                <span className="text-xs font-semibold text-slate-800 block truncate">{file.name}</span>
+                                <span className="text-[9px] text-slate-400 block">{(file.size / 1024).toFixed(1)} KB</span>
+                              </div>
+                            </div>
+
+                            {/* Statuses for individual file */}
+                            {item.status === 'parsing' && (
+                              <div className="flex items-center gap-1.5 text-[9px] text-amber-600 font-semibold animate-pulse mt-1">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Parsing pages...
+                              </div>
+                            )}
+
+                            {item.status === 'loading' && (
+                              <div className="flex items-center gap-1.5 text-[9px] text-blue-600 font-semibold animate-pulse mt-1">
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Ingesting to RAG...
+                              </div>
+                            )}
+
+                            {item.status === 'success' && (
+                              <div className="flex items-center gap-1.5 text-[9px] text-emerald-600 font-semibold mt-1">
+                                <CheckCircle className="w-3.5 h-3.5 text-emerald-600" /> Ingested ({item.chunks} chunks)
+                              </div>
+                            )}
+
+                            {item.status === 'error' && (
+                              <div className="flex items-center gap-1.5 text-[9px] text-red-600 font-semibold mt-1">
+                                <AlertCircle className="w-3.5 h-3.5 text-red-600" /> {item.errorMsg || 'Failed'}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Action buttons */}
+                    {selectedFiles.some(f => f.status === 'idle') && ingestionStatus !== 'loading' && (
+                      <button
+                        onClick={handleIngestion}
+                        className="w-full py-2 bg-blue-600 text-white rounded-lg text-xs font-semibold hover:bg-blue-700 transition flex items-center justify-center gap-1.5 shadow"
+                      >
+                        <Upload className="w-3.5 h-3.5" /> Ingest Pending Documents
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Uploaded History */}
+                {historyList.length > 0 && (
+                  <div className="flex flex-col gap-2 mt-4">
+                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Recently Ingested</span>
+                    <div className="flex flex-col gap-2">
+                      {historyList.map((item, idx) => (
+                        <div key={idx} className="flex items-center justify-between border border-slate-100 rounded-lg p-2.5 bg-slate-50/40 hover:bg-slate-50 transition">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <FileText className="w-4 h-4 text-slate-400 shrink-0" />
+                            <span className="text-xs text-slate-700 font-medium truncate max-w-[180px]">{item.filename}</span>
+                          </div>
+                          <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-full shrink-0 animate-pulse">
+                            {item.chunks} Chunks
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

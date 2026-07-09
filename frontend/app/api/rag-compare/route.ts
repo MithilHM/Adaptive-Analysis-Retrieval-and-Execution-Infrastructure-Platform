@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 
 // Proxies the retrieval service's multi-architecture RAG comparison so the browser
 // avoids a cross-origin call. Server-side base URL points at the published port.
-const RETRIEVAL_URL = process.env.RETRIEVAL_URL || 'http://localhost:8003';
+const RETRIEVAL_URL = process.env.RETRIEVAL_URL || 'http://retrieval-service:8003';
 
 export async function POST(request: Request) {
   let body: any = {};

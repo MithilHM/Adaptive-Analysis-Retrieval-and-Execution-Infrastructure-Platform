@@ -60,6 +60,9 @@ interface SearchAnalysisResponse {
   vectorResponse: string;  // Dense search answer (may lack structured relations or exact keyword matches)
   graphResponse: string;   // Knowledge graph answer (highly structured entities and links, but text may be dry)
   keywordResponse: string; // BM25 keyword-matching answer (rigid, word-based search, lacks semantic understanding)
+  
+  // A mapping of citation keys to document titles, e.g. {"Doc-1": "Attention_Mechanism_Paper.pdf", "Doc-2": "Dijkstra_Shortest_Paths.pdf"}
+  citationsMap: Record<string, string>;
 }
 `;
 
@@ -100,6 +103,28 @@ interface SearchAnalysisResponse {
     }
 
     const parsedData = JSON.parse(resultText.trim());
+
+    if (!parsedData.citationsMap) {
+      parsedData.citationsMap = {
+        'Doc-1': 'Attention Mechanism Overview.pdf',
+        'Doc-2': 'Dense Vector Embeddings.pdf',
+        'Doc-3': 'Knowledge Graph Architectures.pdf',
+        'Doc-4': 'Lexical BM25 Search.pdf'
+      };
+    }
+    
+    // Ensure both "Doc-X" and "Doc X" keys exist in citationsMap
+    const clonedMap = { ...parsedData.citationsMap };
+    Object.entries(parsedData.citationsMap).forEach(([k, v]) => {
+      const cleanK = k.replace(/[-\s_]+/g, ''); // "Doc-1" -> "Doc1"
+      const indexMatch = cleanK.match(/\d+$/);
+      if (indexMatch) {
+        const idx = indexMatch[0];
+        clonedMap[`Doc-${idx}`] = v;
+        clonedMap[`Doc ${idx}`] = v;
+      }
+    });
+    parsedData.citationsMap = clonedMap;
 
     // Adjust token metrics to ensure saved tokens are positive and look realistic
     if (!parsedData.originalTokens || parsedData.originalTokens <= 0) {

@@ -2,59 +2,70 @@ services:
   api-gateway:
     volumes:
       - ./services/api-gateway:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   query-intelligence:
     volumes:
       - ./services/query-intelligence:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   adaptive-planner:
     volumes:
       - ./services/adaptive-planner:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   retrieval-service:
     volumes:
       - ./services/retrieval:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   ranking-fusion:
     volumes:
       - ./services/ranking-fusion:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   verification-service:
     volumes:
       - ./services/verification:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   context-optimizer:
     volumes:
       - ./services/context-optimizer:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   llm-gateway:
     volumes:
       - ./services/llm-gateway:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   execution-worker:
     volumes:
       - ./services/execution-runtime:/app
+      - ./shared:/app/shared
     environment:
       - DEV_MODE=true
 
   frontend:
     volumes:
       - ./frontend:/app
+      - /app/node_modules
     environment:
       - DEV_MODE=true
+    command: npm run dev

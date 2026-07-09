@@ -134,5 +134,10 @@ services:
       - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
       - OTEL_EXPORTER_OTLP_ENDPOINT=
 
+  frontend:
+    environment:
+      - RETRIEVAL_URL=http://retrieval-service:8003
+      - LLM_GATEWAY_URL=http://llm-gateway:8007
+
 volumes:
   faiss_data:
