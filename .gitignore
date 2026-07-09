@@ -25,6 +25,8 @@ data/corpus/*
 !data/corpus/README.md
 !data/corpus/sample-aare-x-overview.md
 
+logs/
+run_services.py
 unit 1/
 unit 2/
 unit 3/
