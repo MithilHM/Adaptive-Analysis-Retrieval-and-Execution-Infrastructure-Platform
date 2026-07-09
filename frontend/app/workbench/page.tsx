@@ -307,8 +307,43 @@ function TrackCard({ track, loading, citationsMap }: { track: Track; loading: bo
             <div className="h-3 w-1/2 bg-[#f1f3f4] rounded" />
           </div>
         ) : (
-          <div className="text-[13px] leading-relaxed text-[#4d5156]">
+          <div className="text-[13px] leading-relaxed text-[#4d5156] flex flex-col justify-between flex-1">
             <RichText text={track.response} citationsMap={citationsMap} />
+            
+            {/* Display list of documents referred at the bottom */}
+            {(() => {
+              const regex = /\[(?:Citation:\s*)?([A-Za-z0-9\-_ .]+)\]/g;
+              const found = new Set<string>();
+              let match;
+              while ((match = regex.exec(track.response)) !== null) {
+                found.add(match[1].trim());
+              }
+              const list = Array.from(found).map(key => ({
+                key,
+                title: (citationsMap && citationsMap[key]) || 'Academic Reference Document'
+              }));
+              
+              if (list.length === 0) return null;
+              
+              return (
+                <div className="mt-4 pt-3 border-t border-[#ecedef] text-[11.5px] text-[#5f6368]">
+                  <div className="font-semibold text-[#202124] mb-1.5 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-[#1a73e8]" />
+                    Sources Cited:
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {list.map((c) => (
+                      <div key={c.key} className="flex items-center gap-1.5">
+                        <span className="inline-flex items-center rounded-md bg-[#e8f0fe] text-[#1a73e8] text-[9.5px] font-medium px-1.5 py-0.5 border border-[#d2e3fc]">
+                          {c.key}
+                        </span>
+                        <span className="truncate" title={c.title}>{c.title}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>

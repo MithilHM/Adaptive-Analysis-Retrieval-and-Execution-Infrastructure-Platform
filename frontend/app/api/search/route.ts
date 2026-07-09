@@ -70,11 +70,11 @@ You need to analyze this query and simulate/generate the search engine metrics a
 And the fused/routed track: AARE-X (which uses an adaptive hybrid mix).
 
 CRITICAL GROUNDING INSTRUCTIONS:
-- If we retrieved context above, all response fields (especially aareResponse, vectorResponse, graphResponse, and keywordResponse) MUST be strictly and explicitly grounded in that context (e.g. mention specific projects, technologies, or details from the resume). Do not invent details not present.
-- Since document citations are disabled, write the responses as clean plain text. DO NOT insert any bracketed citation tags (like [Doc-1] or [Doc 1]).
+- If we retrieved context above, all response fields (especially aareResponse, vectorResponse, graphResponse, and keywordResponse) MUST be strictly and explicitly grounded in that context (e.g. mention specific DAA concepts). Do not invent details not present.
+- Please cite the source documents in your responses using bracketed citation tags (like [Doc-1] for the first retrieved document, or [Doc-2] for the second). Insert these tags (e.g. [Doc-1]) naturally at the end of sentences that use facts from those documents.
 - If no matching context was retrieved, you MUST explicitly state in the responses that no matching context was found in the indexed documents, but you MUST still go on and completely answer the question using your general pre-trained knowledge. Do NOT say "an answer cannot be generated". You must always generate a helpful, full, detailed explanation answering the query (for all tracks: aareResponse, vectorResponse, graphResponse, and keywordResponse).
 
-You must return a valid JSON object ONLY. Do not include any markdown formatting like \`\`\`json. The JSON must match the following TypeScript interface:
+You must return a valid JSON object ONLY. Do not include any markdown formatting like triple-backtick json. The JSON must match the following TypeScript interface:
 
 interface SearchAnalysisResponse {
   // Multi-engine matching confidence scores (0 to 100)
@@ -107,13 +107,13 @@ interface SearchAnalysisResponse {
   // Node stages executed
   stages: string[];
 
-  // Actual search results / answers under each engine. DO NOT include any document references, citation keys (e.g. [Doc-1], [Doc 1]), or source brackets in these texts.
-  aareResponse: string;    // Grounded synthesis, plain text response with absolutely NO bracketed citations.
-  vectorResponse: string;  // Dense search answer (may lack structured relations or exact keyword matches), no citations.
-  graphResponse: string;   // Knowledge graph answer (highly structured entities and links, but text may be dry), no citations.
-  keywordResponse: string; // BM25 keyword-matching answer (rigid, word-based search, lacks semantic understanding), no citations.
+  // Actual search results / answers under each engine. Please naturally cite using [Doc-1] or [Doc-2] where appropriate.
+  aareResponse: string;    // Grounded synthesis, plain text response with bracketed citations like [Doc-1].
+  vectorResponse: string;  // Dense search answer with bracketed citations like [Doc-1].
+  graphResponse: string;   // Knowledge graph answer with bracketed citations like [Doc-1].
+  keywordResponse: string; // BM25 keyword-matching answer with bracketed citations like [Doc-1].
   
-  // A mapping of citation keys to document titles. Since citations are disabled, this must be an empty object {}.
+  // A mapping of citation keys to document titles (e.g. {"Doc-1": "Title of Doc 1"}).
   citationsMap: Record<string, string>;
 }
 `;
@@ -173,6 +173,15 @@ interface SearchAnalysisResponse {
       const bullets = matchedSentences.length > 0 ? matchedSentences.slice(0, 4) : sentences.slice(0, 4);
       const snippetStr = bullets.map((b: string) => `- ${b}`).join('\n');
 
+      const citationsMap: Record<string, string> = {
+        'Doc-1': docs[0].source || docs[0].title || 'Document 1',
+        'Doc 1': docs[0].source || docs[0].title || 'Document 1'
+      };
+      if (docs[1]) {
+        citationsMap['Doc-2'] = docs[1].source || docs[1].title || 'Document 2';
+        citationsMap['Doc 2'] = docs[1].source || docs[1].title || 'Document 2';
+      }
+
       return {
         bm25Score: 82,
         vectorScore: 90,
@@ -192,16 +201,21 @@ interface SearchAnalysisResponse {
         totalLatency: 115,
         legacyLatency: 520,
         stages: ["Query Parsing", "Local Corpus Search", "Overlap Reranker", "Plain-text Synthesis"],
-        aareResponse: `### AARE-X Routed Synthesis\n\nRetrieved relevant facts from **${title}**:\n\n${snippetStr}`,
-        vectorResponse: `### Dense Vector Search Results\n\nSemantic matches found in **${title}**:\n\n${bullets.slice(0, 2).map((s: string) => `• ${s}`).join('\n')}`,
-        graphResponse: `### Knowledge Graph Traversals\n\nTraversed entities for **${title}**:\n\n- Node: ${title}\n- Relations: ${bullets.slice(0, 2).map((s: string) => s.slice(0, 50) + '...').join(' -> ')}`,
-        keywordResponse: `### BM25 Keyword Matches\n\nKeyword matches in **${title}**:\n\n${bullets.slice(0, 2).map((s: string) => `• ${s}`).join('\n')}`,
-        citationsMap: {}
+        aareResponse: `### AARE-X Routed Synthesis\n\nRetrieved relevant facts from **${title}** [Doc-1]:\n\n${snippetStr}`,
+        vectorResponse: `### Dense Vector Search Results\n\nSemantic matches found in **${title}** [Doc-1]:\n\n${bullets.slice(0, 2).map((s: string) => `• ${s}`).join('\n')}`,
+        graphResponse: `### Knowledge Graph Traversals\n\nTraversed entities for **${title}** [Doc-1]:\n\n- Node: ${title}\n- Relations: ${bullets.slice(0, 2).map((s: string) => s.slice(0, 50) + '...').join(' -> ')}`,
+        keywordResponse: `### BM25 Keyword Matches\n\nKeyword matches in **${title}** [Doc-1]:\n\n${bullets.slice(0, 2).map((s: string) => `• ${s}`).join('\n')}`,
+        citationsMap
       };
     };
 
     const adjustAndFormatResponse = (parsedData: any) => {
-      parsedData.citationsMap = {};
+      const citationsMap: Record<string, string> = {};
+      matchedDocs.forEach((doc, i) => {
+        citationsMap[`Doc-${i + 1}`] = doc.source || doc.title || `Document ${i + 1}`;
+        citationsMap[`Doc ${i + 1}`] = doc.source || doc.title || `Document ${i + 1}`;
+      });
+      parsedData.citationsMap = citationsMap;
 
       if (!parsedData.originalTokens || parsedData.originalTokens <= 0) {
         parsedData.originalTokens = 4096;

@@ -53,6 +53,20 @@ async def lifespan(app: FastAPI):
     
     # Start Celery worker in background thread (optional, run only if broker connects)
     try:
+        # Check if Redis is connectable first
+        import socket
+        from urllib.parse import urlparse
+        redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+        parsed = urlparse(redis_url)
+        host = parsed.hostname or "localhost"
+        port = parsed.port or 6379
+        
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(1.0)
+        s.connect((host, port))
+        s.close()
+        
+        # Connection succeeded, start worker
         from celery_app import celery_app
         def start_worker():
             logger.info("Starting background Celery worker thread...")
@@ -73,7 +87,7 @@ async def lifespan(app: FastAPI):
         celery_thread = threading.Thread(target=start_worker, daemon=True)
         celery_thread.start()
     except Exception as e:
-        logger.warning(f"Could not start background Celery worker thread: {e}")
+        logger.warning(f"Redis not available or error checking connection. Skipping background Celery worker: {e}")
         
     yield
     
