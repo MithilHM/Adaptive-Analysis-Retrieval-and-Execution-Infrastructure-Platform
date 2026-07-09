@@ -252,7 +252,7 @@ interface SearchAnalysisResponse {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            model: 'llama-3.3-70b-specdec', // Using Groq's high-speed Llama 3 70B model
+            model: 'llama-3.3-70b-versatile', // Using Groq's high-speed Llama 3 70B model
             messages: [
               {
                 role: 'user',
