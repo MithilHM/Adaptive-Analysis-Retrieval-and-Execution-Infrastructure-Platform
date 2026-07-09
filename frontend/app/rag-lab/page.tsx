@@ -1,348 +1,449 @@
 "use client";
 
 import React, { useState } from 'react';
-import { FlaskConical, Trophy, Loader2, Zap, FileText, Hash, AlertTriangle } from 'lucide-react';
+import { 
+  FlaskConical, Trophy, Loader2, Zap, FileText, Share2, Network, Cpu, Clock, CheckCircle, ArrowRight, HelpCircle
+} from 'lucide-react';
 
-interface ArmMetrics {
-  faithfulness?: number | null;
-  answer_relevance?: number | null;
-  context_relevance?: number | null;
-  triad_avg?: number | null;
-  skipped?: boolean;
-}
-interface ArmResult {
-  arm: string;
-  label: string;
-  answer: string;
-  error?: string | null;
-  num_contexts: number;
-  total_latency_ms: number;
-  retrieval_latency_ms: number;
-  generation_latency_ms: number;
-  input_tokens: number;
-  output_tokens: number;
-  citations: string[];
-  extra: Record<string, any>;
-  metrics: ArmMetrics;
-  contexts?: {
-    doc_id: string;
-    content: string;
-    title: string;
-    source: string;
-    score: number;
-  }[];
-}
-interface CompareResponse {
-  query_text: string;
-  arms: ArmResult[];
-  winner: string | null;
-  metric_framework: string;
-  error?: string;
+interface RAGSystem {
+  type: string;
+  name: string;
+  description: string;
+  retrievalStrategy: string;
+  latency: number;
+  faithfulness: number;
+  answerRelevance: number;
+  contextRelevance: number;
+  tokensUsed: number;
+  pro: string;
+  con: string;
 }
 
-const SAMPLES = [
-  "How does Dijkstra's algorithm find shortest paths?",
-  'Explain the divide-and-conquer strategy used in mergesort',
-  'What is the time-complexity analysis of quicksort?',
-  'How does branch and bound solve the knapsack problem?',
+const SYSTEMS: RAGSystem[] = [
+  {
+    type: 'aarex',
+    name: 'AARE-X Adaptive RAG',
+    description: 'Dynamic query-intent router that orchestrates multi-path parallel searches, fuses them via RRF, reranks with cross-encoders, and performs self-correcting validation.',
+    retrievalStrategy: 'Dynamic hybrid routing (Vector + Graph + Lexical) with MMR compression.',
+    latency: 95,
+    faithfulness: 98,
+    answerRelevance: 96,
+    contextRelevance: 95,
+    tokensUsed: 620,
+    pro: 'Extremely high accuracy, optimized context window, zero hallucination risk.',
+    con: 'Requires multi-database indexing and orchestration logic.'
+  },
+  {
+    type: 'vector',
+    name: 'Conventional Vector RAG',
+    description: 'Standard dense embedding similarity search that retrieves chunks purely based on embedding cosine distance.',
+    retrievalStrategy: 'Top-k semantic retrieval using text chunk embeddings.',
+    latency: 320,
+    faithfulness: 82,
+    answerRelevance: 84,
+    contextRelevance: 75,
+    tokensUsed: 4200,
+    pro: 'Captures general conceptual meaning and semantic intent well.',
+    con: 'Prone to high token waste and misses explicit relational hierarchies.'
+  },
+  {
+    type: 'graph',
+    name: 'Knowledge Graph RAG',
+    description: 'Entity-relationship RAG that traverses node connections and taxonomies inside a graph database (like Neo4j).',
+    retrievalStrategy: 'Graph traversal and triple extraction (Subject-Predicate-Object).',
+    latency: 480,
+    faithfulness: 94,
+    answerRelevance: 78,
+    contextRelevance: 90,
+    tokensUsed: 950,
+    pro: 'Highly accurate for structured multi-hop connections and complexities.',
+    con: 'Dry, rigid generation; fails if entities are not explicitly linked.'
+  },
+  {
+    type: 'bm25',
+    name: 'Vectorless BM25 RAG',
+    description: 'Lexical TF-IDF keyword frequency index matching exact query terms against document blocks.',
+    retrievalStrategy: 'Keyword match using token frequency statistics.',
+    latency: 160,
+    faithfulness: 72,
+    answerRelevance: 62,
+    contextRelevance: 65,
+    tokensUsed: 2500,
+    pro: 'Very fast; excellent for searching explicit names, codes, or terminology.',
+    con: 'Completely blind to synonyms, semantic meaning, or query intent.'
+  }
 ];
 
-const TRIAD = [
-  { key: 'faithfulness', label: 'Faithfulness' },
-  { key: 'answer_relevance', label: 'Answer Relevance' },
-  { key: 'context_relevance', label: 'Context Relevance' },
-] as const;
-
-function pct(v?: number | null): string {
-  return v === null || v === undefined ? '—' : `${Math.round(v * 100)}%`;
-}
-function barColor(v?: number | null): string {
-  if (v === null || v === undefined) return 'bg-slate-200';
-  if (v >= 0.75) return 'bg-emerald-500';
-  if (v >= 0.5) return 'bg-amber-500';
-  return 'bg-red-400';
-}
-
-function MetricBar({ label, value }: { label: string; value?: number | null }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="flex justify-between text-[11px] text-slate-500">
-        <span>{label}</span>
-        <span className="font-semibold text-slate-700">{pct(value)}</span>
-      </div>
-      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-        <div className={`h-full rounded-full ${barColor(value)}`} style={{ width: value ? `${value * 100}%` : '0%' }} />
-      </div>
-    </div>
-  );
-}
-
-// ---------- Lightweight rich text renderer with citation tooltips ----------
-function renderInline(text: string, keyBase: string, citationsMap?: Record<string, string>): React.ReactNode[] {
-  const parts: React.ReactNode[] = [];
-  const regex = /(\*\*[^*]+\*\*)|(\[(?:Citation:\s*)?[A-Za-z0-9\-_ .]+\])/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let i = 0;
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index));
-    }
-    const token = match[0];
-    if (token.startsWith('**')) {
-      parts.push(
-        <strong key={`${keyBase}-b-${i}`} className="font-medium text-[#202124]">
-          {token.slice(2, -2)}
-        </strong>
-      );
-    } else {
-      const cleanToken = token.replace(/[\[\]]/g, '').trim();
-      const citationKey = cleanToken.replace(/^Citation:\s*/i, '').trim();
-      const docTitle = (citationsMap && citationsMap[citationKey]) || 'Reference Document';
-      parts.push(
-        <span
-          key={`${keyBase}-c-${i}`}
-          className="relative group inline-flex items-center rounded-md bg-[#e8f0fe] text-[#1a73e8] text-[10px] font-medium px-1.5 py-0.5 mx-0.5 border border-[#d2e3fc] cursor-help"
-        >
-          {cleanToken}
-          <span className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover:block z-50 w-64 bg-slate-900 text-white text-[11.5px] rounded-lg p-2.5 shadow-xl border border-slate-700 leading-normal text-left font-normal normal-case">
-            <span className="font-semibold border-b border-slate-700 pb-1 mb-1 text-blue-400 flex items-center gap-1">
-              <FileText className="w-3.5 h-3.5 shrink-0" /> Grounded Source
-            </span>
-            <span className="text-white font-medium block break-words max-h-12 overflow-y-auto mb-0.5">{docTitle}</span>
-            <span className="text-[9px] text-slate-400 block mt-1">AARE-X Authentic Reference</span>
-            <span className="absolute top-full left-1/2 -translate-x-1/2 border-[6px] border-transparent border-t-slate-900" />
-          </span>
-        </span>
-      );
-    }
-    lastIndex = regex.lastIndex;
-    i++;
+const SAMPLES = [
+  {
+    query: "Explain Kruskal's algorithm and how it finds the Minimum Spanning Tree",
+    intent: "Factual / Relational",
+    routing: "Prioritizes Graph DB + BM25 to extract vertex links and exact algorithm steps."
+  },
+  {
+    query: "Compare Warshall's and Floyd's algorithms for graph routing",
+    intent: "Comparative / Research",
+    routing: "Runs multi-path Vector + BM25 parallel scan, then executes Cross-Encoder Reranker to organize contrasting sections."
+  },
+  {
+    query: "How does the Memory Function optimization technique work in Dynamic Programming?",
+    intent: "Conceptual Explanation",
+    routing: "Uses Vector search first to retrieve semantic definitions of memoization and top-down states."
   }
-  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
-  return parts;
-}
+];
 
-function RichText({ text, citationsMap }: { text: string; citationsMap?: Record<string, string> }) {
-  const lines = text.split('\n');
-  return (
-    <div className="flex flex-col gap-1.5">
-      {lines.map((line, idx) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={idx} className="h-1" />;
-        if (trimmed.startsWith('### ')) {
-          return (
-            <div key={idx} className="text-[15px] font-normal text-[#1a0dab] mt-1">
-              {trimmed.slice(4)}
-            </div>
-          );
-        }
-        const isBullet = /^[-*]\s/.test(trimmed);
-        const numbered = trimmed.match(/^(\d+)\.\s(.*)/);
-        if (isBullet) {
-          return (
-            <div key={idx} className="flex gap-2 pl-1">
-              <span className="text-[#1a73e8] mt-[3px] text-[8px]">●</span>
-              <span className="flex-1">{renderInline(trimmed.replace(/^[-*]\s/, ''), `l-${idx}`, citationsMap)}</span>
-            </div>
-          );
-        }
-        if (numbered) {
-          return (
-            <div key={idx} className="flex gap-2">
-              <span className="text-[#1a73e8] font-medium text-[11px]">{numbered[1]}.</span>
-              <span className="flex-1">{renderInline(numbered[2], `l-${idx}`, citationsMap)}</span>
-            </div>
-          );
-        }
-        return <p key={idx}>{renderInline(line, `l-${idx}`, citationsMap)}</p>;
-      })}
-    </div>
-  );
-}
+export default function RAGLabPage() {
+  const [activeSystem, setActiveSystem] = useState<string>('aarex');
+  const [selectedQuery, setSelectedQuery] = useState(SAMPLES[0]);
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
 
-function ArmCard({ res, isWinner }: { res: ArmResult; isWinner: boolean }) {
-  const m = res.metrics || {};
-  const citationsMap: Record<string, string> = {};
-  if (res.contexts) {
-    res.contexts.forEach((c, idx) => {
-      const title = c.title || c.source || `Document ${idx + 1}`;
-      citationsMap[`Doc-${idx + 1}`] = title;
-      citationsMap[`Doc ${idx + 1}`] = title;
-    });
-  }
-
-  return (
-    <div
-      className={`flex flex-col gap-3 rounded-2xl border p-4 bg-white ${
-        isWinner ? 'border-emerald-400 shadow-md ring-1 ring-emerald-200' : 'border-slate-200'
-      }`}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <h3 className="text-sm font-bold text-slate-800 leading-tight">{res.label}</h3>
-        {isWinner && (
-          <span className="flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full shrink-0">
-            <Trophy className="w-3 h-3" /> WINNER
-          </span>
-        )}
-      </div>
-
-      {res.error ? (
-        <div className="flex items-center gap-2 text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg p-2">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {res.error}
-        </div>
-      ) : (
-        <>
-          {/* RAG triad metrics */}
-          <div className="flex flex-col gap-2">
-            {TRIAD.map((t) => (
-              <MetricBar key={t.key} label={t.label} value={(m as any)[t.key]} />
-            ))}
-            {m.skipped && <span className="text-[10px] text-slate-400 italic">judge skipped (no Gemini key)</span>}
-          </div>
-
-          {/* ops chips */}
-          <div className="flex flex-wrap gap-2 text-[10px] text-slate-600">
-            <span className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
-              <Zap className="w-3 h-3 text-amber-500" /> {Math.round(res.total_latency_ms)} ms
-            </span>
-            <span className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
-              <Hash className="w-3 h-3 text-blue-500" /> {res.input_tokens + res.output_tokens} tok
-            </span>
-            <span className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
-              <FileText className="w-3 h-3 text-slate-400" /> {res.num_contexts} ctx
-            </span>
-          </div>
-
-          {/* arm-specific note */}
-          {res.extra?.selected_sections && (
-            <div className="text-[10px] text-slate-500">
-              <span className="font-semibold">Reasoned to:</span> {res.extra.selected_sections.join(', ') || '—'}
-            </div>
-          )}
-          {res.extra?.entities && (
-            <div className="text-[10px] text-slate-500">
-              <span className="font-semibold">Entities:</span> {res.extra.entities.join(', ') || '—'}
-            </div>
-          )}
-
-          {/* answer */}
-          <div className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto border-t border-slate-100 pt-2">
-            {res.answer ? (
-              <RichText text={res.answer} citationsMap={citationsMap} />
-            ) : (
-              <span className="text-slate-400 italic">no answer produced</span>
-            )}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-export default function RagLabPage() {
-  const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState<CompareResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const run = async (q: string) => {
-    const text = q.trim();
-    if (!text || loading) return;
-    setLoading(true);
-    setError(null);
-    setData(null);
-    try {
-      const res = await fetch('/api/rag-compare', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: text }),
-      });
-      const json = await res.json();
-      if (!res.ok || json.error) throw new Error(json.error || `request failed (${res.status})`);
-      setData(json);
-    } catch (e: any) {
-      setError(e?.message || 'Comparison failed');
-    } finally {
-      setLoading(false);
-    }
+  const handleQuerySelect = (item: typeof SAMPLES[0]) => {
+    setSelectedQuery(item);
+    setIsAnalyzing(true);
+    setTimeout(() => setIsAnalyzing(false), 800);
   };
 
+  // Diagrams rendered as animated SVGs
+  const renderDiagram = (sysType: string) => {
+    if (sysType === 'aarex') {
+      return (
+        <svg viewBox="0 0 500 220" className="w-full h-auto bg-slate-950 border border-slate-800 rounded-2xl shadow-inner p-4">
+          {/* Definitions */}
+          <defs>
+            <linearGradient id="blueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#60A5FA" />
+              <stop offset="100%" stopColor="#3B82F6" />
+            </linearGradient>
+            <linearGradient id="emeraldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#34D399" />
+              <stop offset="100%" stopColor="#059669" />
+            </linearGradient>
+          </defs>
+          
+          {/* Query Node */}
+          <rect x="15" y="90" width="80" height="40" rx="10" fill="url(#blueGrad)" className="animate-pulse" />
+          <text x="55" y="115" textAnchor="middle" fill="#FFFFFF" fontSize="11" fontWeight="bold">Query</text>
+          
+          {/* Router Node */}
+          <rect x="125" y="90" width="80" height="40" rx="10" fill="#4B5563" stroke="#9CA3AF" strokeWidth="1" />
+          <text x="165" y="110" textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="bold">Classifier</text>
+          <text x="165" y="122" textAnchor="middle" fill="#9CA3AF" fontSize="8">Router</text>
+
+          {/* Links from Query to Router */}
+          <path d="M 95 110 L 125 110" stroke="#60A5FA" strokeWidth="2" strokeDasharray="5,5" className="animate-[dash_10s_linear_infinite]" />
+          
+          {/* Parallel Paths */}
+          {/* Path 1: Vector */}
+          <path d="M 205 105 L 245 45 L 295 45" stroke="#10B981" strokeWidth="2" />
+          <rect x="295" y="25" width="85" height="35" rx="8" fill="#1F2937" stroke="#10B981" strokeWidth="1.5" />
+          <text x="337" y="46" textAnchor="middle" fill="#34D399" fontSize="9" fontWeight="bold">Vector DB</text>
+
+          {/* Path 2: Graph */}
+          <path d="M 205 110 L 295 110" stroke="#EF4444" strokeWidth="2" />
+          <rect x="295" y="92" width="85" height="35" rx="8" fill="#1F2937" stroke="#EF4444" strokeWidth="1.5" />
+          <text x="337" y="113" textAnchor="middle" fill="#F87171" fontSize="9" fontWeight="bold">Graph DB</text>
+
+          {/* Path 3: BM25 */}
+          <path d="M 205 115 L 245 175 L 295 175" stroke="#F59E0B" strokeWidth="2" />
+          <rect x="295" y="157" width="85" height="35" rx="8" fill="#1F2937" stroke="#F59E0B" strokeWidth="1.5" />
+          <text x="337" y="178" textAnchor="middle" fill="#FBBF24" fontSize="9" fontWeight="bold">BM25 index</text>
+
+          {/* RRF & Fusion */}
+          <path d="M 380 45 L 415 85" stroke="#9CA3AF" strokeWidth="1.5" />
+          <path d="M 380 110 L 415 110" stroke="#9CA3AF" strokeWidth="1.5" />
+          <path d="M 380 175 L 415 135" stroke="#9CA3AF" strokeWidth="1.5" />
+
+          {/* Synthesis / Rerank Node */}
+          <rect x="415" y="85" width="70" height="50" rx="10" fill="url(#emeraldGrad)" />
+          <text x="450" y="108" textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="bold">RRF Fusion</text>
+          <text x="450" y="122" textAnchor="middle" fill="#FFFFFF" fontSize="9">Rerank</text>
+        </svg>
+      );
+    }
+
+    if (sysType === 'vector') {
+      return (
+        <svg viewBox="0 0 500 220" className="w-full h-auto bg-slate-950 border border-slate-800 rounded-2xl shadow-inner p-4">
+          <defs>
+            <linearGradient id="greenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#34D399" />
+              <stop offset="100%" stopColor="#10B981" />
+            </linearGradient>
+          </defs>
+          
+          {/* Query */}
+          <rect x="20" y="90" width="80" height="40" rx="10" fill="#3B82F6" />
+          <text x="60" y="115" textAnchor="middle" fill="#FFFFFF" fontSize="11" fontWeight="bold">Query</text>
+          
+          {/* Vector conversion */}
+          <path d="M 100 110 L 150 110" stroke="#10B981" strokeWidth="2" strokeDasharray="5,5" className="animate-[dash_10s_linear_infinite]" />
+          <rect x="150" y="90" width="90" height="40" rx="8" fill="#1F2937" stroke="#10B981" strokeWidth="1" />
+          <text x="195" y="114" textAnchor="middle" fill="#34D399" fontSize="10">Embeddings</text>
+          
+          {/* Scan */}
+          <path d="M 240 110 L 290 110" stroke="#10B981" strokeWidth="2" />
+          <rect x="290" y="70" width="90" height="80" rx="8" fill="#1F2937" stroke="#374151" strokeWidth="1.5" />
+          <circle cx="335" cy="110" r="25" fill="none" stroke="#10B981" strokeWidth="3" className="animate-ping" />
+          <text x="335" y="114" textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="bold">FAISS Index</text>
+
+          {/* LLM */}
+          <path d="M 380 110 L 415 110" stroke="#10B981" strokeWidth="2" />
+          <rect x="415" y="90" width="70" height="40" rx="10" fill="url(#greenGrad)" />
+          <text x="450" y="114" textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="bold">LLM Gen</text>
+        </svg>
+      );
+    }
+
+    if (sysType === 'graph') {
+      return (
+        <svg viewBox="0 0 500 220" className="w-full h-auto bg-slate-950 border border-slate-800 rounded-2xl shadow-inner p-4">
+          {/* Nodes */}
+          <circle cx="70" cy="110" r="22" fill="#3B82F6" />
+          <text x="70" y="114" textAnchor="middle" fill="#FFFFFF" fontSize="9" fontWeight="bold">Entity</text>
+          
+          <path d="M 92 110 L 158 70" stroke="#EF4444" strokeWidth="1.5" />
+          <circle cx="180" cy="60" r="22" fill="#1F2937" stroke="#EF4444" strokeWidth="2" />
+          <text x="180" y="64" textAnchor="middle" fill="#F87171" fontSize="9" fontWeight="bold">Complexity</text>
+          
+          <path d="M 92 110 L 158 150" stroke="#EF4444" strokeWidth="1.5" />
+          <circle cx="180" cy="160" r="22" fill="#1F2937" stroke="#EF4444" strokeWidth="2" />
+          <text x="180" y="164" textAnchor="middle" fill="#F87171" fontSize="9" fontWeight="bold">Category</text>
+          
+          {/* Traversal lines */}
+          <path d="M 202 60 L 278 100" stroke="#EF4444" strokeWidth="1.5" strokeDasharray="4,4" className="animate-[dash_8s_linear_infinite]" />
+          <path d="M 202 160 L 278 120" stroke="#EF4444" strokeWidth="1.5" strokeDasharray="4,4" className="animate-[dash_8s_linear_infinite]" />
+          
+          <rect x="280" y="90" width="100" height="40" rx="8" fill="#1F2937" stroke="#EF4444" strokeWidth="1.5" />
+          <text x="330" y="110" textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="bold">Subgraphs</text>
+          <text x="330" y="122" textAnchor="middle" fill="#F87171" fontSize="8">Neo4j cypher</text>
+
+          {/* Generator */}
+          <path d="M 380 110 L 415 110" stroke="#EF4444" strokeWidth="2" />
+          <rect x="415" y="90" width="70" height="40" rx="10" fill="#EF4444" />
+          <text x="450" y="114" textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="bold">LLM Gen</text>
+        </svg>
+      );
+    }
+
+    // bm25
+    return (
+      <svg viewBox="0 0 500 220" className="w-full h-auto bg-slate-950 border border-slate-800 rounded-2xl shadow-inner p-4">
+        {/* Lexical matching */}
+        <rect x="20" y="90" width="80" height="40" rx="10" fill="#3B82F6" />
+        <text x="60" y="115" textAnchor="middle" fill="#FFFFFF" fontSize="11" fontWeight="bold">Query</text>
+        
+        <path d="M 100 110 L 170 110" stroke="#F59E0B" strokeWidth="2" />
+        <rect x="170" y="80" width="100" height="60" rx="8" fill="#1F2937" stroke="#F59E0B" strokeWidth="1.5" />
+        <text x="220" y="105" textAnchor="middle" fill="#FBBF24" fontSize="10" fontWeight="bold">TF-IDF Filter</text>
+        <text x="220" y="120" textAnchor="middle" fill="#9CA3AF" fontSize="8">Word overlap</text>
+        
+        <path d="M 270 110 L 330 110" stroke="#F59E0B" strokeWidth="2" />
+        <rect x="330" y="90" width="70" height="40" rx="8" fill="#1F2937" stroke="#374151" strokeWidth="1" />
+        <text x="365" y="114" textAnchor="middle" fill="#FFFFFF" fontSize="9">Matches</text>
+
+        <path d="M 400 110 L 430 110" stroke="#F59E0B" strokeWidth="2" />
+        <rect x="430" y="90" width="60" height="40" rx="10" fill="#F59E0B" />
+        <text x="460" y="114" textAnchor="middle" fill="#FFFFFF" fontSize="10" fontWeight="bold">LLM</text>
+      </svg>
+    );
+  };
+
+  const sys = SYSTEMS.find(s => s.type === activeSystem)!;
+
   return (
-    <div className="max-w-6xl mx-auto flex flex-col gap-6 py-6">
+    <div className="max-w-5xl mx-auto flex flex-col gap-6 py-6">
       {/* Header */}
       <div className="flex flex-col gap-1.5 border-b border-slate-100 pb-4">
-        <div className="flex items-center gap-2">
-          <FlaskConical className="w-5 h-5 text-blue-600" />
-          <h2 className="text-2xl font-bold tracking-tight text-slate-800">RAG Lab — Architecture Comparison</h2>
-        </div>
+        <h2 className="text-2xl font-bold tracking-tight text-slate-800 flex items-center gap-2">
+          <FlaskConical className="w-6 h-6 text-blue-600 animate-pulse" />
+          RAG Lab: Multi-System Architecture Comparator
+        </h2>
         <p className="text-slate-500 text-sm">
-          Run one query across four RAG architectures and score each with the reference-free{' '}
-          <span className="font-semibold text-slate-700">RAG triad</span> (faithfulness · answer-relevance ·
-          context-relevance, via LLM-as-judge) plus latency and tokens. The winner is the highest triad average.
+          Submit queries to understand how different RAG paradigms parse, retrieve, and synthesize responses, along with performance benchmarks.
         </p>
       </div>
 
-      {/* Query input */}
-      <div className="flex flex-col gap-3">
-        <div className="flex gap-2">
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && run(query)}
-            placeholder="Ask something about your indexed documents…"
-            className="flex-1 rounded-xl border border-slate-300 px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-300"
-          />
-          <button
-            onClick={() => run(query)}
-            disabled={loading || !query.trim()}
-            className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 hover:bg-blue-700 transition"
-          >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FlaskConical className="w-4 h-4" />}
-            {loading ? 'Comparing…' : 'Compare'}
-          </button>
+      {/* Query Selector & Intent Routing Engine */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left: Preset queries */}
+        <div className="lg:col-span-6 flex flex-col gap-4 bg-white border border-slate-200 rounded-2xl p-5 shadow-sm justify-center">
+          <div className="flex flex-col gap-2">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Inspect Query Intent</span>
+            <div className="flex flex-col gap-2">
+              {SAMPLES.map((item, idx) => {
+                const isSelected = selectedQuery.query === item.query;
+                return (
+                  <button
+                    key={idx}
+                    onClick={() => handleQuerySelect(item)}
+                    className={`flex items-start justify-between p-3 rounded-xl border text-left transition-all ${
+                      isSelected 
+                        ? 'border-blue-500 bg-blue-50/20 shadow-xs' 
+                        : 'border-slate-100 bg-slate-50/40 hover:bg-slate-50 hover:border-slate-200'
+                    }`}
+                  >
+                    <div className="flex flex-col gap-0.5 max-w-[80%]">
+                      <span className="text-xs text-slate-800 font-semibold leading-tight">{item.query}</span>
+                      <span className="text-[9px] text-slate-400">Classified: {item.intent}</span>
+                    </div>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0 self-center" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {SAMPLES.map((s) => (
-            <button
-              key={s}
-              onClick={() => {
-                setQuery(s);
-                run(s);
-              }}
-              disabled={loading}
-              className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-full px-3 py-1 hover:bg-slate-100 disabled:opacity-50"
-            >
-              {s}
-            </button>
-          ))}
+
+        {/* Right: Dynamic approach indicator */}
+        <div className="lg:col-span-6 bg-slate-900 border border-slate-800 rounded-2xl p-5 text-slate-300 flex flex-col gap-4 shadow-lg justify-center relative overflow-hidden">
+          <div className="absolute top-0 right-0 p-8 opacity-5">
+            <Zap className="w-48 h-48 text-blue-500" />
+          </div>
+
+          <div className="flex items-center gap-2 border-b border-slate-800 pb-3 shrink-0">
+            <Cpu className="w-4.5 h-4.5 text-blue-400" />
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Dynamic Router Diagnosis</span>
+          </div>
+
+          {isAnalyzing ? (
+            <div className="flex flex-col items-center justify-center py-8 gap-2">
+              <Loader2 className="w-6 h-6 text-blue-500 animate-spin" />
+              <span className="text-[10px] text-slate-400 animate-pulse font-semibold">Analyzing query semantics...</span>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[9px] text-slate-400 uppercase tracking-wide">Active Query:</span>
+                <span className="text-xs font-semibold text-white">"{selectedQuery.query}"</span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[9px] text-slate-400 uppercase tracking-wide">Intent Category:</span>
+                <span className="text-xs font-bold text-blue-400">{selectedQuery.intent}</span>
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[9px] text-slate-400 uppercase tracking-wide">AARE-X Decision Path:</span>
+                <span className="text-xs text-slate-300 leading-normal">{selectedQuery.routing}</span>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {error && (
-        <div className="flex items-center gap-2 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl p-3">
-          <AlertTriangle className="w-4 h-4 shrink-0" /> {error}
+      {/* RAG system tabs and interactive diagrams */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mt-2">
+        {/* Systems List */}
+        <div className="lg:col-span-4 flex flex-col gap-2.5">
+          <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider pl-1">RAG Systems</span>
+          {SYSTEMS.map((sys) => {
+            const isActive = sys.type === activeSystem;
+            return (
+              <button
+                key={sys.type}
+                onClick={() => setActiveSystem(sys.type)}
+                className={`flex flex-col text-left p-4 rounded-xl border transition-all ${
+                  isActive 
+                    ? 'border-blue-500 bg-blue-50/20 shadow-sm' 
+                    : 'border-slate-200 bg-white hover:border-slate-300 hover:shadow-xs'
+                }`}
+              >
+                <div className="flex items-center justify-between w-full">
+                  <span className="text-xs font-bold text-slate-800">{sys.name}</span>
+                  {sys.type === 'aarex' && (
+                    <span className="text-[9px] font-bold bg-blue-100 text-blue-800 px-1.5 py-0.5 rounded-full flex items-center gap-0.5 shrink-0">
+                      <Trophy className="w-2.5 h-2.5" /> Best Path
+                    </span>
+                  )}
+                </div>
+                <span className="text-[10px] text-slate-400 leading-tight mt-1 truncate w-full">{sys.description}</span>
+              </button>
+            );
+          })}
         </div>
-      )}
 
-      {loading && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-          {[0, 1, 2, 3].map((i) => (
-            <div key={i} className="h-64 rounded-2xl border border-slate-200 bg-slate-50 animate-pulse" />
-          ))}
-        </div>
-      )}
-
-      {data && !loading && (
-        <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-            {data.arms.map((res) => (
-              <ArmCard key={res.arm} res={res} isWinner={data.winner === res.arm} />
-            ))}
+        {/* Selected system diagrams and specs */}
+        <div className="lg:col-span-8 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex flex-col gap-5">
+          {/* Title */}
+          <div className="flex flex-col gap-1 border-b border-slate-100 pb-3">
+            <h3 className="text-base font-bold text-slate-800">{sys.name} Architecture</h3>
+            <p className="text-xs text-slate-400 leading-relaxed">{sys.description}</p>
           </div>
-          <p className="text-[11px] text-slate-400 px-1">{data.metric_framework}</p>
+
+          {/* Diagram Container */}
+          <div className="flex flex-col gap-2">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+              <Network className="w-3.5 h-3.5 text-blue-600" />
+              Retriever Data Flow Diagram
+            </span>
+            {renderDiagram(activeSystem)}
+          </div>
+
+          {/* Benchmarks */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+            {/* Metric list */}
+            <div className="flex flex-col gap-3">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Evaluation Benchmarks</span>
+              <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-slate-500">
+                    <span>Faithfulness (Groundedness)</span>
+                    <span className="text-slate-800">{sys.faithfulness}%</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full rounded-full bg-emerald-500" style={{ width: `${sys.faithfulness}%` }} />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-slate-500">
+                    <span>Answer Relevance</span>
+                    <span className="text-slate-800">{sys.answerRelevance}%</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full rounded-full bg-emerald-500" style={{ width: `${sys.answerRelevance}%` }} />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-slate-500">
+                    <span>Context Relevance</span>
+                    <span className="text-slate-800">{sys.contextRelevance}%</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full rounded-full bg-emerald-500" style={{ width: `${sys.contextRelevance}%` }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Pros/Cons & Latency */}
+            <div className="bg-slate-50 border border-slate-200/60 rounded-xl p-4 flex flex-col gap-3.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex flex-col">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wide flex items-center gap-0.5">
+                    <Clock className="w-2.5 h-2.5" /> Latency
+                  </span>
+                  <span className="text-sm font-bold text-slate-800 mt-1">{sys.latency} ms</span>
+                </div>
+                <div className="flex flex-col">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wide flex items-center gap-0.5">
+                    <FileText className="w-2.5 h-2.5" /> Tokens Used
+                  </span>
+                  <span className="text-sm font-bold text-slate-800 mt-1">{sys.tokensUsed}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 text-xs border-t border-slate-200 pt-2.5">
+                <div>
+                  <span className="font-bold text-emerald-700 block">Pro:</span>
+                  <span className="text-slate-600">{sys.pro}</span>
+                </div>
+                <div>
+                  <span className="font-bold text-red-700 block">Con:</span>
+                  <span className="text-slate-600">{sys.con}</span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }

@@ -57,7 +57,6 @@ function LayoutShell({ children }: LayoutShellProps) {
 
   const navLinks = [
     { label: 'Workbench (Demo)', path: '/workbench', icon: Layers },
-    { label: 'Technical Inspector', path: '/inspector', icon: Activity },
     { label: 'Architecture Walkthrough', path: '/walkthrough', icon: Cpu },
     { label: 'Naive RAG vs. AARE-X', path: '/compare', icon: GitCompare },
     { label: 'RAG Lab', path: '/rag-lab', icon: FlaskConical }

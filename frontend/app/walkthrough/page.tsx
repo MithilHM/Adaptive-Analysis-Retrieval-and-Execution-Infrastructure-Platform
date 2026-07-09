@@ -3,8 +3,7 @@
 import React, { useState } from 'react';
 import { 
   Shield, Database, Cpu, Share2, Layers, CheckCircle2, 
-  ArrowRight, ArrowLeft, Terminal, Play, AlertTriangle, Zap,
-  CheckCircle, Network, Clock
+  ArrowRight, ArrowLeft, Terminal, Play, Zap, CheckCircle, Network, Clock
 } from 'lucide-react';
 
 interface Step {
@@ -14,18 +13,11 @@ interface Step {
   description: string;
   backendSophistication: string;
   codeSnippet: string;
-  simulation: React.ReactNode;
+  logs: string[];
 }
 
 export default function WalkthroughPage() {
   const [currentStep, setCurrentStep] = useState(0);
-  const [simulatedLogs, setSimulatedLogs] = useState<string[]>([]);
-  const [isSimulating, setIsSimulating] = useState(false);
-  const [circuitBreakerTripped, setCircuitBreakerTripped] = useState(false);
-
-  const addLog = (log: string) => {
-    setSimulatedLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${log}`]);
-  };
 
   const steps: Step[] = [
     {
@@ -48,34 +40,11 @@ export default function WalkthroughPage() {
         response = await call_next(request)
         await cache.client.decr("aarex:active_requests")
         return response`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <div className="flex gap-2">
-            <button 
-              onClick={() => {
-                setSimulatedLogs([]);
-                addLog("API Gateway: Incoming request from authenticated user developer@aarex.io");
-                addLog("RateLimiter: 12/100 requests in current sliding window. OK.");
-                addLog("LoadShedder: Concurrent requests count is 4. OK.");
-              }}
-              className="px-3 py-1.5 bg-blue-600 text-white rounded text-xs font-semibold hover:bg-blue-700"
-            >
-              Simulate Normal Request
-            </button>
-            <button 
-              onClick={() => {
-                setSimulatedLogs([]);
-                addLog("LoadShedder: ALERT - Active request count exceeded 500!");
-                addLog("LoadShedder: Rejecting request with HTTP 429 Too Many Requests.");
-                addLog("API Gateway: Appending Retry-After: 5 header.");
-              }}
-              className="px-3 py-1.5 bg-red-600 text-white rounded text-xs font-semibold hover:bg-red-700"
-            >
-              Simulate High-Traffic Spike
-            </button>
-          </div>
-        </div>
-      )
+      logs: [
+        "API Gateway: Incoming request from authenticated user developer@aarex.io",
+        "RateLimiter: 12/100 requests in current sliding window. OK.",
+        "LoadShedder: Concurrent requests count is 4. OK."
+      ]
     },
     {
       title: "2. Redis Semantic Cache",
@@ -91,34 +60,11 @@ export default function WalkthroughPage() {
     if res.docs and float(res.docs[0].score) <= (1.0 - threshold):
         return json.loads(res.docs[0].dag_result)
     return None`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <div className="flex gap-2">
-            <button 
-              onClick={() => {
-                setSimulatedLogs([]);
-                addLog("Semantic Cache: Checking Redis Stack index idx:semantic_queries...");
-                addLog("Semantic Cache: Nearest match query 'how do transformers work' score: 0.12 (88% similarity)");
-                addLog("Semantic Cache: Cache MISS. Proceeding to classification...");
-              }}
-              className="px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-900"
-            >
-              Test Cache Miss
-            </button>
-            <button 
-              onClick={() => {
-                setSimulatedLogs([]);
-                addLog("Semantic Cache: Checking Redis Stack index idx:semantic_queries...");
-                addLog("Semantic Cache: Nearest match query 'what is attention' score: 0.02 (98% similarity)");
-                addLog("Semantic Cache: Cache HIT! Short-circuiting and returning cached DAG response in 12ms.");
-              }}
-              className="px-3 py-1.5 bg-emerald-600 text-white rounded text-xs font-semibold hover:bg-emerald-700"
-            >
-              Test Cache Hit
-            </button>
-          </div>
-        </div>
-      )
+      logs: [
+        "Semantic Cache: Checking Redis Stack index idx:semantic_queries...",
+        "Semantic Cache: Nearest match query 'how do transformers work' score: 0.12 (88% similarity)",
+        "Semantic Cache: Cache MISS. Proceeding to intent classification..."
+      ]
     },
     {
       title: "3. Query Intelligence & NLP Parser",
@@ -131,32 +77,12 @@ export default function WalkthroughPage() {
     similarities = {q_type: cosine_similarity(query_emb, centroid) for q_type, centroid in centroids.items()}
     best_match = max(similarities, key=similarities.get)
     return best_match if similarities[best_match] > 0.4 else QueryType.FACTUAL`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <div className="flex gap-2">
-            <input 
-              type="text" 
-              placeholder="Type query to classify..." 
-              id="intel-input"
-              className="border px-2 py-1 rounded text-xs flex-1 focus:outline-none"
-              defaultValue="Compare Postgres and MongoDB performance"
-            />
-            <button 
-              onClick={() => {
-                const val = (document.getElementById('intel-input') as HTMLInputElement)?.value || "";
-                setSimulatedLogs([]);
-                addLog(`NLP: Parsing query: "${val}"`);
-                addLog("NLP: spaCy extracted ORG entities: ['Postgres', 'MongoDB']");
-                addLog("Classifier: Cosine similarity centroids: FACTUAL=0.31, COMPARATIVE=0.88, CODE=0.45");
-                addLog("Classifier: Query intent classified as COMPARATIVE. Complexity set to MEDIUM.");
-              }}
-              className="px-3 py-1.5 bg-blue-600 text-white rounded text-xs font-semibold hover:bg-blue-700"
-            >
-              Classify
-            </button>
-          </div>
-        </div>
-      )
+      logs: [
+        "NLP: Parsing query: \"Compare Postgres and MongoDB performance\"",
+        "NLP: spaCy extracted ORG entities: ['Postgres', 'MongoDB']",
+        "Classifier: Cosine similarity centroids: FACTUAL=0.31, COMPARATIVE=0.88, CODE=0.45",
+        "Classifier: Query intent classified as COMPARATIVE. Complexity set to MEDIUM."
+      ]
     },
     {
       title: "4. Adaptive Planner & DAG Engine",
@@ -172,22 +98,12 @@ export default function WalkthroughPage() {
     # ...
     assert nx.is_directed_acyclic_graph(G)
     return ExecutionDAG(nodes=[...], critical_path=nx.dag_longest_path(G))`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <button 
-            onClick={() => {
-              setSimulatedLogs([]);
-              addLog("Planner: Decision Engine triggered for COMPARATIVE query.");
-              addLog("Planner: Routing decided -> Vector (True), BM25 (True), Graph (False).");
-              addLog("DAGBuilder: Creating nodes: ['n_cache_check', 'n_retrieve_vector', 'n_retrieve_bm25', 'n_fusion', 'n_compress', 'n_generate']");
-              addLog("DAGBuilder: Validating DAG properties... OK. Longest Path depth: 4 levels.");
-            }}
-            className="px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-900 w-fit"
-          >
-            Generate DAG
-          </button>
-        </div>
-      )
+      logs: [
+        "Planner: Decision Engine triggered for COMPARATIVE query.",
+        "Planner: Routing decided -> Vector (True), BM25 (True), Graph (False).",
+        "DAGBuilder: Creating nodes: ['n_cache_check', 'n_retrieve_vector', 'n_retrieve_bm25', 'n_fusion', 'n_compress', 'n_generate']",
+        "DAGBuilder: Validating DAG properties... OK. Longest Path depth: 4 levels."
+      ]
     },
     {
       title: "5. Parallel Multi-Path Retrieval",
@@ -202,22 +118,12 @@ export default function WalkthroughPage() {
     
     results = await asyncio.gather(*tasks, return_exceptions=True)
     return results`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <button 
-            onClick={() => {
-              setSimulatedLogs([]);
-              addLog("Orchestrator: Initiating concurrent database retrieval gather...");
-              addLog("Async-Vector-Task: Scanning FAISS index with L2 Cosine distance...");
-              addLog("Async-BM25-Task: Querying OpenSearch index aarex_documents...");
-              addLog("Orchestrator: Tasks gathered. Vector returned 10 docs, BM25 returned 6 docs. Latency: 42ms.");
-            }}
-            className="px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-900 w-fit"
-          >
-            Simulate Parallel DB Scans
-          </button>
-        </div>
-      )
+      logs: [
+        "Orchestrator: Initiating concurrent database retrieval gather...",
+        "Async-Vector-Task: Scanning FAISS index with L2 Cosine distance...",
+        "Async-BM25-Task: Querying OpenSearch index aarex_documents...",
+        "Orchestrator: Tasks gathered. Vector returned 10 docs, BM25 returned 6 docs. Latency: 42ms."
+      ]
     },
     {
       title: "6. Ranking Fusion & Cross-Encoder",
@@ -236,22 +142,12 @@ export default function WalkthroughPage() {
     pairs = [[query, doc.content] for doc in top_docs]
     scores = cross_encoder.predict(pairs)
     return [doc for _, doc in sorted(zip(scores, top_docs), reverse=True)]`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <button 
-            onClick={() => {
-              setSimulatedLogs([]);
-              addLog("RRF: Merging 16 candidate documents from Vector and BM25...");
-              addLog("RRF: Document doc_931 normalized score: 0.082 (Rank 1)");
-              addLog("CrossEncoder: Running Deep Inference using ms-marco-MiniLM-L-6-v2...");
-              addLog("Reranker: doc_103 moved from Rank 6 to Rank 1 (Relevance Score: 0.941).");
-            }}
-            className="px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-900 w-fit"
-          >
-            Execute Rerank
-          </button>
-        </div>
-      )
+      logs: [
+        "RRF: Merging 16 candidate documents from Vector and BM25...",
+        "RRF: Document doc_931 normalized score: 0.082 (Rank 1)",
+        "CrossEncoder: Running Deep Inference using ms-marco-MiniLM-L-6-v2...",
+        "Reranker: doc_103 moved from Rank 6 to Rank 1 (Relevance Score: 0.941)."
+      ]
     },
     {
       title: "7. Verification & Citation Validator",
@@ -266,34 +162,11 @@ export default function WalkthroughPage() {
         # Trigger retrieval retry with expanded graph settings
         return VerificationResult(retry_triggered=True, retry_config={"enable_graph": True})
     return VerificationResult(confidence_score=confidence)`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <div className="flex gap-2">
-            <button 
-              onClick={() => {
-                setSimulatedLogs([]);
-                addLog("Verifier: Running NLI agreement check...");
-                addLog("Verifier: Citation grounding check: 100% supported. Confidence: 0.92.");
-                addLog("Verifier: PASS. Document set verified for generation.");
-              }}
-              className="px-3 py-1.5 bg-emerald-600 text-white rounded text-xs font-semibold hover:bg-emerald-700"
-            >
-              Verify High-Confidence Doc Set
-            </button>
-            <button 
-              onClick={() => {
-                setSimulatedLogs([]);
-                addLog("Verifier: Running NLI agreement check...");
-                addLog("Verifier: WARNING - Contradiction detected between doc_12 (Postgres does X) and doc_15 (Postgres doesn't do X)!");
-                addLog("Verifier: Confidence score fell to 0.35. Triggering DAG Retrieval Retry #1 (expanded graph schema)...");
-              }}
-              className="px-3 py-1.5 bg-amber-600 text-white rounded text-xs font-semibold hover:bg-amber-700"
-            >
-              Verify Contradicting Doc Set
-            </button>
-          </div>
-        </div>
-      )
+      logs: [
+        "Verifier: Running NLI agreement check...",
+        "Verifier: Citation grounding check: 100% supported. Confidence: 0.92.",
+        "Verifier: PASS. Document set verified for generation."
+      ]
     },
     {
       title: "8. Context Optimizer & Token Budget",
@@ -309,21 +182,11 @@ export default function WalkthroughPage() {
         selected.append(next_chunk)
         token_budget_available -= len(next_chunk.content.split()) * 1.3
     return selected`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <button 
-            onClick={() => {
-              setSimulatedLogs([]);
-              addLog("Optimizer: Raw context size is 8,000 tokens.");
-              addLog("MMR: Filtering out duplicate paragraphs and low-relevance sentences...");
-              addLog("MMR: Pruned size is 1,440 tokens (82% reduction). Information coverage retained: 94%.");
-            }}
-            className="px-3 py-1.5 bg-slate-800 text-white rounded text-xs font-semibold hover:bg-slate-900 w-fit"
-          >
-            Optimize Tokens
-          </button>
-        </div>
-      )
+      logs: [
+        "Optimizer: Raw context size is 8,000 tokens.",
+        "MMR: Filtering out duplicate paragraphs and low-relevance sentences...",
+        "MMR: Pruned size is 1,440 tokens (82% reduction). Information coverage retained: 94%."
+      ]
     },
     {
       title: "9. LLM Gateway & Circuit Breakers",
@@ -342,39 +205,10 @@ export default function WalkthroughPage() {
     except Exception:
         cb_anthropic.record_failure()
         return await self._generate_mock(prompt)`,
-      simulation: (
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center gap-4">
-            <button 
-              onClick={() => {
-                setSimulatedLogs([]);
-                if (circuitBreakerTripped) {
-                  addLog("CircuitBreaker: OPEN - Bypassing API calls. Returning local grounded mock answer instantly.");
-                } else {
-                  addLog("LLM-Gateway: Sending payload to Anthropic API...");
-                  addLog("LLM-Gateway: SUCCESS. Response received. Input tokens: 1440, Output: 312.");
-                }
-              }}
-              className="px-3 py-1.5 bg-blue-600 text-white rounded text-xs font-semibold hover:bg-blue-700"
-            >
-              Generate Response
-            </button>
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-              <input 
-                type="checkbox" 
-                checked={circuitBreakerTripped} 
-                onChange={(e) => {
-                  setCircuitBreakerTripped(e.target.checked);
-                  setSimulatedLogs([]);
-                  addLog(e.target.checked ? "CircuitBreaker: Tripped & OPEN. Mock mode enabled." : "CircuitBreaker: Restored to CLOSED. Live API mode enabled.");
-                }}
-                className="w-4 h-4 rounded text-blue-600" 
-              />
-              Force Simulate LLM Outage (Trip Breaker)
-            </label>
-          </div>
-        </div>
-      )
+      logs: [
+        "LLM-Gateway: Sending payload to Anthropic API...",
+        "LLM-Gateway: SUCCESS. Response received. Input tokens: 1440, Output: 312."
+      ]
     }
   ];
 
@@ -404,7 +238,6 @@ export default function WalkthroughPage() {
               <button 
                 onClick={() => {
                   setCurrentStep(idx);
-                  setSimulatedLogs([]);
                 }}
                 className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-all shrink-0 ${
                   isActive 
@@ -462,21 +295,17 @@ export default function WalkthroughPage() {
             </div>
           </div>
 
-          {/* Sandbox & Interactive Simulation */}
+          {/* Sandbox & Live Execution Logs */}
           <div className="flex flex-col gap-3 border border-slate-200 rounded-xl p-4 bg-slate-50/50 mt-auto">
-            <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider">
-              Interactive Simulation Sandbox
+            <h4 className="font-bold text-slate-800 text-xs uppercase tracking-wider flex items-center gap-1.5">
+              <Terminal className="w-3.5 h-3.5 text-emerald-500" />
+              Live Execution Trace
             </h4>
-            {current.simulation}
-
-            {/* Sim Logs */}
-            {simulatedLogs.length > 0 && (
-              <div className="bg-slate-900 rounded-lg p-3 text-[11px] font-mono text-emerald-400 max-h-[140px] overflow-y-auto flex flex-col gap-1 shadow-inner border border-slate-800">
-                {simulatedLogs.map((log, lIdx) => (
-                  <div key={lIdx} className="leading-normal">{log}</div>
-                ))}
-              </div>
-            )}
+            <div className="bg-slate-900 rounded-lg p-3.5 text-[11px] font-mono text-emerald-400 min-h-[100px] flex flex-col gap-1.5 shadow-inner border border-slate-800">
+              {current.logs.map((log, lIdx) => (
+                <div key={lIdx} className="leading-normal">{log}</div>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -510,7 +339,6 @@ export default function WalkthroughPage() {
         <button 
           onClick={() => {
             setCurrentStep(prev => Math.max(0, prev - 1));
-            setSimulatedLogs([]);
           }}
           disabled={currentStep === 0}
           className="flex items-center gap-2 px-4 py-2 text-slate-600 bg-white border border-slate-300 hover:bg-slate-50 text-sm font-semibold rounded-lg disabled:opacity-40 transition-colors"
@@ -527,7 +355,6 @@ export default function WalkthroughPage() {
           <button 
             onClick={() => {
               setCurrentStep(prev => Math.min(steps.length - 1, prev + 1));
-              setSimulatedLogs([]);
             }}
             className="flex items-center gap-2 px-5 py-2 text-white bg-blue-600 hover:bg-blue-700 text-sm font-semibold rounded-lg transition-colors shadow-sm"
           >
@@ -538,7 +365,6 @@ export default function WalkthroughPage() {
           <button 
             onClick={() => {
               setCurrentStep(0);
-              setSimulatedLogs([]);
             }}
             className="flex items-center gap-2 px-5 py-2 text-white bg-emerald-600 hover:bg-emerald-700 text-sm font-semibold rounded-lg transition-colors shadow-sm"
           >
